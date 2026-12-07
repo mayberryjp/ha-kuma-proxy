@@ -272,6 +272,12 @@ docker build -t docker.io/mayberry4477/ha-kuma-proxy:latest .; docker compose up
 For restricted build networks, pass `--build-arg PIP_INDEX_URL=<approved-mirror-url>`
 to `docker build`. Keep credentials out of build arguments.
 
+The build uses separate frontend and Python dependency stages. Only compiled
+frontend assets, installed Python packages, migrations, and runtime configuration
+are copied into the final Python slim image. Supervisor uses the same Python
+runtime as the app, avoiding a second Debian Python installation; dependency
+bytecode and build artifacts are excluded.
+
 ## Publishing the image
 
 The [publish workflow](.github/workflows/docker-publish.yml) runs quality checks
@@ -290,8 +296,12 @@ The named volume preserves SQLite inventory and rules. Back up the SQLite databa
 using SQLite's backup API or stop the app and copy the entire data volume (including
 WAL files). Do not delete the volume when updating the image.
 
-Supervisor manages migrations, API, and worker. API/worker verify the migration
-head before serving; Supervisor priority alone does not guarantee migration completion.
+The container runs database migrations to completion before starting Supervisor,
+which manages the API and worker. A migration failure stops startup and logs the
+original error instead of leaving the API and worker in a migration-wait restart
+loop. API/worker also verify the migration head before serving.
+Bind-mounted data directories and existing SQLite files must be writable by the
+image's `appuser` UID/GID; startup does not change host ownership or permissions.
 `/health` checks process liveness; `/ready` checks migrated DB, HA, and sidecar readiness.
 No container HEALTHCHECK is embedded.
 

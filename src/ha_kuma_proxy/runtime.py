@@ -1,5 +1,6 @@
 import argparse
 import logging
+import os
 import time
 
 from alembic.config import Config
@@ -35,12 +36,14 @@ def wait_for_migrations(settings: Settings) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("process", choices=["migrate", "api", "worker"])
+    parser.add_argument("process", choices=["container", "migrate", "api", "worker"])
     args = parser.parse_args()
     settings = Settings()
     configure_logging(settings.log_level)
-    if args.process == "migrate":
+    if args.process in {"container", "migrate"}:
         command.upgrade(Config("alembic.ini"), "head")
+        if args.process == "container":
+            os.execvp("supervisord", ["supervisord", "-c", "/app/supervisord.conf", "-n"])
         return
     wait_for_migrations(settings)
     if args.process == "api":
