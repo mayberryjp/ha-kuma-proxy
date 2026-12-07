@@ -1,0 +1,150 @@
+diff --git a/app/monitors/defaults.py b/app/monitors/defaults.py
+index 1541c1c..f0784ea 100644
+--- a/app/monitors/defaults.py
++++ b/app/monitors/defaults.py
+@@ -5,7 +5,7 @@ older clients (NOT NULL in 2.2.x). Server-owned fields are never sent on create.
+ For other Kuma versions these need matrix verification (see tests/fixtures).
+ """
+ 
+-SUPPORTED_TYPES = ("http", "ping", "tcp", "keyword", "group", "docker")
++SUPPORTED_TYPES = ("http", "ping", "tcp", "keyword", "group", "docker", "json-query")
+ 
+ # Fields Kuma owns/sets itself; strip before `add`.
+ SERVER_OWNED = {
+@@ -44,6 +44,21 @@ _BY_TYPE = {
+         "dns_resolve_type": "A",
+         "dns_resolve_server": "1.1.1.1",
+     },
++    "json-query": {
++        "type": "json-query",
++        "url": "https://example.com",
++        "method": "GET",
++        "maxredirects": 0,
++        "accepted_statuscodes": ["200-299"],
++        "ignoreTls": False,
++        "headers": None,
++        "body": None,
++        "authMethod": None,
++        "httpBodyEncoding": "json",
++        "jsonPath": "state",
++        "jsonPathOperator": "==",
++        "expectedValue": "on",
++    },
+     "ping": {
+         "type": "ping",
+         "hostname": "127.0.0.1",
+diff --git a/app/monitors/schemas.py b/app/monitors/schemas.py
+index 2c670ef..fe0274c 100644
+--- a/app/monitors/schemas.py
++++ b/app/monitors/schemas.py
+@@ -1,5 +1,5 @@
+ """Stable public request/response schemas (do not pass raw Kuma objects)."""
+-from typing import Annotated, Any, Optional
++from typing import Annotated, Any, Literal, Optional
+ 
+ from pydantic import BaseModel, Field
+ 
+@@ -35,6 +35,10 @@ class MonitorCreate(BaseModel):
+     description: Optional[str] = Field(None, max_length=2000)
+     # id of a "group"-type monitor to nest this monitor under (monitor group)
+     parent: Optional[int] = Field(None, ge=1)
++    jsonPath: Optional[str] = Field(None, min_length=1, max_length=10000)
++    jsonPathOperator: Optional[Literal["==", "!=", ">", ">=", "<", "<=", "contains"]] = None
++    expectedValue: Optional[str] = Field(None, max_length=10000)
++    conditions: Optional[list[dict[str, Any]]] = Field(None, max_length=100)
+ 
+     def validate_type(self) -> str:
+         if self.type not in SUPPORTED_TYPES:
+@@ -43,6 +47,8 @@ class MonitorCreate(BaseModel):
+             )
+         if self.type == "docker" and (not self.docker_container or self.docker_host is None):
+             raise ValueError("docker monitors require docker_container and docker_host")
++        if self.type == "json-query" and (not self.url or not self.jsonPath or self.jsonPathOperator is None or self.expectedValue is None):
++            raise ValueError("json-query monitors require url, jsonPath, jsonPathOperator, and expectedValue")
+         return self.type
+ 
+ 
+@@ -64,6 +70,12 @@ class MonitorPatch(BaseModel):
+     description: Optional[str] = Field(None, max_length=2000)
+     # id of a "group"-type monitor to move this monitor under (monitor group)
+     parent: Optional[int] = Field(None, ge=1)
++    headers: Optional[str] = Field(None, max_length=10000)
++    maxredirects: Optional[int] = Field(None, ge=0, le=100)
++    jsonPath: Optional[str] = Field(None, min_length=1, max_length=10000)
++    jsonPathOperator: Optional[Literal["==", "!=", ">", ">=", "<", "<=", "contains"]] = None
++    expectedValue: Optional[str] = Field(None, max_length=10000)
++    conditions: Optional[list[dict[str, Any]]] = Field(None, max_length=100)
+ 
+     def changed(self) -> dict:
+         return {k: v for k, v in self.model_dump().items() if v is not None}
+@@ -93,6 +105,9 @@ class MonitorOut(BaseModel):
+     upsideDown: Optional[bool] = None
+     tags: Optional[list[Any]] = None
+     parent: Optional[int] = None
++    jsonPath: Optional[str] = None
++    jsonPathOperator: Optional[str] = None
++    expectedValue: Optional[str] = None
+ 
+     @classmethod
+     def from_kuma(cls, m: dict) -> "MonitorOut":
+@@ -120,6 +135,9 @@ class MonitorOut(BaseModel):
+             upsideDown=m.get("upsideDown"),
+             tags=m.get("tags"),
+             parent=m.get("parent"),
++            jsonPath=m.get("jsonPath"),
++            jsonPathOperator=m.get("jsonPathOperator"),
++            expectedValue=m.get("expectedValue"),
+         )
+ 
+ 
+diff --git a/tests/test_json_query.py b/tests/test_json_query.py
+new file mode 100644
+index 0000000..c9c837f
+--- /dev/null
++++ b/tests/test_json_query.py
+@@ -0,0 +1,45 @@
++import pytest
++from pydantic import ValidationError
++
++from app.monitors.defaults import build_payload
++from app.monitors.schemas import MonitorCreate, MonitorOut, MonitorPatch
++
++
++def test_json_query_create_payload():
++    request = MonitorCreate(
++        type="json-query", name="HA Battery",
++        url="http://homeassistant:8123/api/states/sensor.battery",
++        headers='{"Authorization":"Bearer test-only"}',
++        jsonPath='$number(state) >= 20',
++        jsonPathOperator="==", expectedValue="true", conditions=[],
++    )
++    request.validate_type()
++    payload = build_payload(request.type, request.model_dump(exclude={"type"}))
++    assert payload["jsonPath"] == "$number(state) >= 20"
++    assert payload["jsonPathOperator"] == "=="
++    assert payload["expectedValue"] == "true"
++    assert payload["conditions"] == []
++    assert payload["maxredirects"] == 0
++    assert payload["headers"] == request.headers
++
++
++def test_query_patch_and_safe_read():
++    patch = MonitorPatch(jsonPath="state = \"on\"", expectedValue="true",
++                         jsonPathOperator="==", headers="{}", maxredirects=0)
++    assert patch.changed()["headers"] == "{}"
++    assert patch.changed()["jsonPath"] == 'state = "on"'
++    result = MonitorOut.from_kuma({
++        "id": 1, "name": "HA", "jsonPath": "state",
++        "jsonPathOperator": "==", "expectedValue": "on",
++        "headers": '{"Authorization":"Bearer test-only"}',
++    }).model_dump()
++    assert result["jsonPath"] == "state"
++    assert "headers" not in result
++
++
++def test_invalid_query():
++    with pytest.raises(ValueError, match="require"):
++        MonitorCreate(type="json-query", name="HA").validate_type()
++    with pytest.raises(ValidationError):
++        MonitorCreate(type="json-query", name="HA", jsonPathOperator="invalid")
++

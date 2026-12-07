@@ -1,0 +1,25 @@
+services:
+  app:
+    image: ha-kuma-proxy:dev
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - sensor-data:/app/data
+    environment:
+      HA_BEARER_TOKEN: "${HA_BEARER_TOKEN:?Set HA_BEARER_TOKEN in your deployment environment}"
+      HA_BASE_URL: "${HA_BASE_URL:?Set HA_BASE_URL to your HA origin}"
+      UK_V2_BASE_URL: "${UK_V2_BASE_URL:?Set UK_V2_BASE_URL to your sidecar origin}"
+      UK_V2_API_KEY: "${UK_V2_API_KEY:?Set UK_V2_API_KEY in your deployment environment}"
+      DATABASE_URL: sqlite:////app/data/ha-kuma.db
+      API_LISTEN_ADDRESS: 0.0.0.0
+      API_PORT: "8000"
+      STATIC_DIR: /app/frontend/dist
+      SYNC_INTERVAL_SECONDS: "300"
+      RECONCILE_INTERVAL_SECONDS: "60"
+      REQUEST_TIMEOUT_SECONDS: "20"
+      LOG_LEVEL: INFO
+      TZ: America/New_York
+
+volumes:
+  sensor-data:

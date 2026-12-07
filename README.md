@@ -1,0 +1,282 @@
+# HA Sensor Monitor
+
+A joint Vue 3 / Vuetify / TypeScript frontend and Bottle / Waitress backend.
+SQLite stores HA sensor inventory, observed enum states, healthy conditions, and
+managed Kuma monitor IDs. The app discovers HA entities and manages registry cleanup; Kuma
+polls each monitored entity's exact `/api/states/<entity_id>` endpoint.
+
+## Features
+
+- A compact single-page interface with Home Assistant cyan accents, Kuma-style
+  green statuses, dark surfaces, and a saved light/dark toggle.
+- Discover all currently exposed `sensor` and `binary_sensor` entities.
+- An on-demand configuration popup: add, edit, reset, and confirm monitor removal.
+  Outlined, filled fields with dropdown arrows and visible focus rings distinguish
+  editable values in both light and dark themes.
+  These create Kuma monitors, not new HA entities.
+  Unsaved drafts survive grouping, filtering, paging, and inventory refresh within
+  the current visit; save to persist them to SQLite (reload discards unsaved drafts).
+- A searchable left navigator for devices, integrations, and domains, with one
+  selected group's entity table on the right. Group selections use shareable
+  `/groups/<device|integration|domain>/<group key>` URLs, so refresh and browser
+  back/forward restore the selected group. Explicit 50-row pages keep 2000+
+  sensors manageable; group navigation scrolls independently.
+- Integration and device context appears above the selected table; sensor identity, condition,
+  state, configuration status, and last seen remain in each row. Expand details for
+  device class, manufacturer/model, original name, category, timestamps, known enum states, and
+  the exact configured HA request and Kuma JSONata query. Metadata is refreshed on
+  discovery; missing registry fields are labeled, not inferred.
+- Group by device, integration, or entity domain; search and filter configured sensors.
+- Numeric healthy conditions: `>`, `>=`, `<`, `<=`, `==`, `!=`.
+- Enum healthy conditions: exact, case-sensitive `==` / `!=`, including custom states.
+- State choices include HA-declared/observed states and inferred binary `off` / `on`.
+  Binary device classes provide labels such as `off (Closed)` / `on (Open)`;
+  rules and queries still use the raw HA state.
+- Independent Availability check and Value check toggles; enable either or both.
+  Availability-only monitoring needs no threshold and is healthy for any string
+  state except `unknown` / `unavailable`. Value checks require an available state
+  that passes the condition, even when the availability toggle is off.
+  Existing rules keep both checks enabled.
+- One independently configurable monitor per sensor, with editable check interval.
+- Create, update, and remove managed JSON-query monitors through your v2 sidecar.
+- Managed Kuma names use `HOMEASSISTANT SENSOR <SENSOR NAME>` in all uppercase
+  (150 characters max, truncated after uppercasing).
+  Existing managed monitors receive the same naming format on their next reconciliation;
+  HA entity names and the sensor inventory's display names remain unchanged.
+- Background discovery (300s default), reconciliation (60s), and UI refresh (10s).
+- Sync removes unconfigured entities absent from both HA states and its entity registry.
+  Configured entities retain their inventory, condition, and monitor; Kuma reports DOWN on HA 404.
+  Missing entities still in the registry are retained, as are all missing entities when
+  registry discovery fails.
+- `unknown`, `unavailable`, missing state, and nonnumeric numeric states always fail.
+- Pending/error configuration is visible; a stored condition is not falsely labeled applied.
+
+The configured condition describes **healthy**, not alerting, values. Example:
+battery `>= 20` means UP at 20 and above. Temperature `< 30` means DOWN at 30.
+The generated JSONata expression returns a Boolean; Kuma compares it `== true`.
+The UI's "Synced" label describes configuration delivery, **not live monitor health**.
+
+## Required sidecar patch
+
+Your [uptime-kuma-v2-api fork](https://github.com/mayberryjp/uptime-kuma-v2-api)
+does not currently expose `json-query`. Apply the included
+[compatibility patch](patches/uptime-kuma-v2-api-json-query.patch) in that repository,
+then rebuild/redeploy the sidecar. It adds the type, default payload, validated
+query fields, and query/header patch support. It does not expose bearer credentials
+in monitor read responses.
+
+```powershell
+Set-Location C:\path\to\uptime-kuma-v2-api; git apply C:\vscode_projects\ha_kuma_proxy\patches\uptime-kuma-v2-api-json-query.patch
+```
+
+Do not configure real monitors before deploying the patched sidecar.
+
+## Configuration
+
+All deployment variables are listed in [docker-compose.yml](docker-compose.yml).
+Supply credentials in your deployment environment or secret manager; do not put
+them in source control. For local development, the backend also reads an ignored
+`.env` file, or accepts normal process environment variables:
+
+| Variable | Meaning / default |
+| --- | --- |
+| `HA_BEARER_TOKEN` | Required HA long-lived access token |
+| `HA_BASE_URL` | Required HA origin, e.g. `http://homeassistant:8123` (no `/api`) |
+| `UK_V2_BASE_URL` | Required sidecar origin, e.g. `http://kuma-api:8000` (no `/v1`) |
+| `UK_V2_API_KEY` | Required sidecar key sent as `X-API-Key` |
+| `DATABASE_URL` | `sqlite:///data/ha-kuma.db`; persistent local file required |
+| `SYNC_INTERVAL_SECONDS` | `300`, minimum `30` |
+| `RECONCILE_INTERVAL_SECONDS` | `60`, minimum `10` |
+| `REQUEST_TIMEOUT_SECONDS` | `20` |
+| `API_LISTEN_ADDRESS` | `127.0.0.1` locally, `0.0.0.0` inside container |
+| `API_PORT` | `8000` |
+| `STATIC_DIR` | `frontend/dist`, `/app/frontend/dist` in container |
+| `LOG_LEVEL` | `INFO` |
+| `TZ` | Container local timezone, `America/New_York` by default |
+
+Create the HA token under your HA profile's **Long-lived access tokens** section.
+Device/integration grouping uses HA's WebSocket entity and device registries.
+If registry permissions or connectivity fail, discovery still works and a visible
+warning explains the grouping fallback. Disabled entities not exposed in HA state
+are not polled. Enum options include HA-declared and historically observed states.
+
+**HA_BASE_URL must be reachable both from this app and from the Kuma server**:
+Kuma, not this frontend/backend, performs each sensor probe. Prefer HTTPS whenever
+credentials cross an untrusted network. Redirects are disabled on monitor probes.
+HA credentials remain server-side and are necessarily stored by Kuma in each
+monitor's Authorization header; only trusted Kuma administrators should have access.
+Rotate the token in the app environment and restart; reconciliation updates headers.
+
+This is a private-network administration tool with no built-in user accounts.
+Do not expose it publicly. Use an authenticated reverse proxy for shared deployments.
+Cross-origin mutations are rejected; JSON bodies are required to limit browser CSRF.
+The same-origin frontend does not require CORS.
+
+## Local development (PowerShell)
+
+Use Python 3.12+ and Node.js 22.12+ (or current Node.js 24/26).
+Set the four required variables in each backend terminal first.
+
+```powershell
+python -m venv .venv; .\.venv\Scripts\python.exe -m pip install -e ".[dev]"; .\.venv\Scripts\alembic.exe upgrade head
+```
+
+API terminal:
+
+```powershell
+.\.venv\Scripts\python.exe -m ha_kuma_proxy
+```
+
+Worker terminal (needed for periodic sync; UI sync buttons also work without it):
+
+```powershell
+.\.venv\Scripts\python.exe -m ha_kuma_proxy.workers.sync
+```
+
+Frontend terminal:
+
+```powershell
+Set-Location frontend; npm ci; npm run dev
+```
+
+Open `http://127.0.0.1:3030`. Production serves the frontend and API together on
+port 8000 from the combined image.
+
+## Container deployment
+
+```powershell
+docker build -t ha-kuma-proxy:dev .; docker compose up -d
+```
+
+For restricted build networks, pass `--build-arg PIP_INDEX_URL=<approved-mirror-url>`
+to `docker build`. Keep credentials out of build arguments.
+
+Compose defines only this app; HA and the Kuma sidecar are externally managed.
+The named volume preserves SQLite inventory and rules. Back up the SQLite database
+using SQLite's backup API or stop the app and copy the entire data volume (including
+WAL files). Do not delete the volume when updating the image.
+
+Supervisor manages migrations, API, and worker. API/worker verify the migration
+head before serving; Supervisor priority alone does not guarantee migration completion.
+`/health` checks process liveness; `/ready` checks migrated DB, HA, and sidecar readiness.
+No container HEALTHCHECK is embedded.
+
+## Failure handling and ownership
+
+Desired conditions commit before external operations. An unavailable sidecar leaves
+them pending; retry sync or wait for the worker. Only monitors with the app's unique
+description marker are adopted/edited/deleted. Do not edit that marker in Kuma.
+Creation is verified by reading the acknowledged monitor back and checking its ID,
+marker, and JSON-query type before reporting Synced. A failed verification retains
+the uncertain-create flag rather than trusting an unrelated ID or creating duplicates.
+During reconciliation, a unique matching marker takes priority over a saved ID;
+an incorrect saved association is repaired without modifying the unrelated monitor.
+An acknowledged missing monitor is not silently recreated; remove/re-add its condition.
+The cross-process file lock serializes UI and worker operations.
+
+A lost create acknowledgement is ambiguous: the monitor might already exist.
+The app persists an uncertain-create flag **before** sending the request and will
+not issue a second create. It recovers the monitor from the sidecar's healthy listing
+by its description marker. If the remote monitor definitely does not exist, stop the
+app/worker, verify this in Kuma (and check the sidecar cache is fresh), then clear
+`uncertain_create` for that rule using SQLite and restart. Never clear it while an
+operation may still be in flight. This deliberately favors no duplicate monitors
+over unsafe automatic retries.
+
+## API
+
+- `GET /health`, `GET /ready`
+- `GET /api/sensors` returns all sensors, conditions, sync metadata; `limit`/`offset` opt-in.
+- `POST /api/sync` refreshes HA inventory and prunes deleted, unconfigured sensors
+  after successful registry discovery.
+- `PUT /api/sensors/<entity_id>/rule` saves `{kind, operator, value, interval}`.
+  Optional `availability_check` and `value_check` Boolean fields default to true;
+  at least one must be true. `value` can be omitted when `value_check` is false.
+- `DELETE /api/sensors/<entity_id>/rule` queues removal.
+- `DELETE /api/sensors/<entity_id>` deletes the HA registry entity and its owned Kuma
+  monitor, with JSON body `{"confirmation":"<exact entity_id>"}`.
+- `POST /api/reconcile` applies desired state to Kuma.
+
+Mutations require `Content-Type: application/json`; POST bodies may be `{}`.
+Rule save/removal returns HTTP 202 because persistence is not proof of remote delivery.
+Errors use `{status:"error", code, error}` and do not expose external response bodies.
+
+## Browsing and cleaning up sensors
+
+The master-detail workspace follows the searchable, sticky list / detail-pane
+pattern in [miteweb](https://github.com/mayberryjp/miteweb), using its
+`MainLayout.vue` 3:9 column split and sticky, viewport-height navigator, adapted
+to retain the side-by-side desktop layout from 960px.
+The 64px app header contains sync and theme controls.
+The favicon matches the header's green Home Assistant icon from
+[Material Design Icons](https://pictogrammers.com/library/mdi/) (Apache-2.0).
+Before selecting a group,
+the right pane shows an inventory summary; after selection, separate cards hold
+the group details and entity table. The dark palette, header branding, blue list
+selection, typography, and flat card surfaces follow miteweb's `AppLayout.vue`,
+`PatternList.vue`, and `DashboardView.vue`. A matching light theme remains available.
+Choose Device, Integration, or Domain in the left navigator, search groups, and
+select an item to open its entity table on the right. Each navigation item shows
+`configured / total` on the same line as its name (for example, `0 / 4`).
+A warning icon identifies groups with missing entities; its tooltip gives the count.
+The selected group's header shows manufacturer/model and integration context.
+Search and availability/configured-only filters on the right affect only that
+group's table; they do not hide or change the selected navigation item.
+The table contains sensor identity, state, healthy condition, Kuma configuration,
+and **Last seen** (last successful discovery, not value change).
+Select **Configure** or the existing condition to open its configuration dialog.
+Only one sensor is active at a time; drafts survive closing dialogs, switching rows,
+groups, and pages during the current visit. On smaller screens the group navigator
+stacks above the table below 960px. The entity table grows with its rows and scrolls
+with the page, without a height cap or nested vertical scrolling. Horizontal
+overflow stays inside the table on narrow screens. The entity list sits directly
+in the page, without an enclosing card, inset bottom padding, or rounded clipping.
+**Filters** reveals configured-only/availability filters and the Kuma retry action.
+Missing does not prove an entity is unused; review its state/context before deleting.
+
+The row's three-dot **Details** action reveals HA/device metadata, known states,
+and request/query. The adjacent trash icon opens a **Cancel / Delete** confirmation
+dialog, showing the sensor name and entity ID; no typing is required. Confirming
+deletes that entity from HA's entity registry and removes its app-owned Kuma monitor.
+The frontend sends the displayed entity ID as the API confirmation value automatically.
+This requires an **administrator HA token** and working WebSocket access. It can
+break automations and dashboards; it does not delete the device/integration or purge
+recorder history. Active integrations may recreate the entity on subsequent discovery.
+Active entities outside HA's entity registry cannot be removed with this operation.
+
+Cleanup verifies monitor ownership and removes the managed monitor **before** HA
+deletion. Kuma failures, ownership conflicts, or unresolved create acknowledgements
+block HA deletion. If HA subsequently rejects deletion, the app reports partial
+progress and keeps the sensor for retry (its monitor may already be removed).
+An unacknowledged deletion is not reported as success. Retry resolves already-absent
+monitors/registry entries without recreating monitors. Local inventory is removed
+only after HA acknowledges registry removal or that the registry entry is absent.
+The existing condition's **Remove** button still removes only its Kuma monitor,
+leaving the HA entity and app inventory intact.
+
+## Quality checks
+
+```powershell
+.\.venv\Scripts\ruff.exe check .; .\.venv\Scripts\mypy.exe src; .\.venv\Scripts\bandit.exe -r src; .\.venv\Scripts\pytest.exe
+```
+
+```powershell
+Set-Location frontend; npm run lint; npm run typecheck; npm run test:unit; npm run build; npx playwright install chromium; npm run test:e2e
+```
+
+Tests use fake HA/Kuma services, not your live devices. Query tests evaluate the
+actual generated JSONata in JavaScript at exact numeric boundaries and enum states.
+Integration tests exercise database persistence, retries, and API create/update/delete.
+
+## Standards adaptations
+
+Based on the supplied [coding standards](https://github.com/mayberryjp/coding_standards):
+Python/Bottle/Waitress, SQLAlchemy/Alembic, Pydantic settings, Vue/Vuetify/Pinia,
+strict TypeScript, service-only HTTP calls, tests, and a combined non-root image.
+SQLite replaces PostgreSQL; no schemas, Postgres driver, or shared database assumptions.
+Timestamp strings carry the process's local timezone offset.
+The combined app serves built assets directly through Bottle rather than adding a
+second Nginx service. CORS wildcard is intentionally omitted for a credentialed
+administration tool. One publish workflow runs quality gates for both halves
+(rather than conflicting backend/frontend CI layouts). No runtime Docker env example
+file is used; variables are documented inline in compose.
