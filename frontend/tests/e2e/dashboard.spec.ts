@@ -1,6 +1,53 @@
 import { expect, test } from "@playwright/test";
 import type { Inventory, Rule } from "../../src/types/domain";
 
+test("saving closes the editor while pending and polling updates sync status", async ({ page }) => {
+  const data: Inventory = {
+    status: "ok", total: 2,
+    sync: { last_success: null, error: null, grouping_warning: null, interval_seconds: 300 },
+    items: ["Battery", "Temperature"].map(name => ({
+      entity_id: `sensor.${name.toLowerCase()}`, name, state: "20", unit: null,
+      kind: "numeric", options: [], device: "Hallway", integration: "mqtt",
+      present: true, last_seen: "", rule: null,
+    })),
+  };
+  let reconciliations = 0;
+  await page.route("**/api/**", async route => {
+    if (route.request().url().endsWith("/reconcile")) {
+      reconciliations += 1;
+      await route.abort("timedout");
+      return;
+    }
+    if (route.request().method() === "PUT") {
+      data.items[0]!.rule = {
+        ...route.request().postDataJSON(), monitor_id: null, status: "pending",
+        error: null, deleting: false, uncertain_create: false, query: "state",
+        url: "http://ha/api/states/sensor.battery",
+      };
+    }
+    await route.fulfill({ json: data });
+  });
+  await page.clock.install();
+  await page.goto("/");
+  await page.getByRole("button", { name: "Select Hallway", exact: true }).click();
+  await page.getByRole("button", { name: "Configure Battery condition", exact: true }).click();
+  await page.getByLabel("Threshold for Battery", { exact: true }).fill("30");
+  await page.getByRole("button", { name: "Save Battery condition", exact: true }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.locator('[data-entity="sensor.battery"]')).toContainText("Pending");
+  expect(reconciliations).toBe(0);
+  await page.getByRole("button", { name: "Configure Temperature condition", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "Configure Temperature", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Close Temperature editor", exact: true }).click();
+  data.items[0]!.rule!.status = "synced";
+  data.items[0]!.rule!.monitor_id = 1;
+  await page.clock.fastForward(10000);
+  await expect(page.locator('[data-entity="sensor.battery"]')).toContainText("Synced");
+  await page.getByRole("button", { name: "Edit Battery condition", exact: true }).click();
+  await expect(page.getByLabel("Threshold for Battery", { exact: true })).toHaveValue("30");
+  await expect(page.getByRole("button", { name: "Save Battery condition", exact: true })).toBeDisabled();
+});
+
 for (const theme of ["sensorDark", "sensorLight"]) {
   test(`monitor fields are visibly outlined and keyboard accessible in ${theme}`, async ({ page }) => {
     await page.addInitScript(name => localStorage.setItem("sensor-theme", name), theme);

@@ -190,10 +190,11 @@ defineExpose({ reset });
           size="small"
           color="primary"
           variant="flat"
+          :loading="busy"
           :disabled="!valid || (!!sensor.rule && !dirty)"
           :aria-label="`Save ${sensor.name} condition`"
         >
-          {{ sensor.rule ? "Save" : "Add monitor" }}
+          {{ busy ? "Saving" : sensor.rule ? "Save" : "Add monitor" }}
         </v-btn>
         <v-btn
           v-if="dirty"

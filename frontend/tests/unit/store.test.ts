@@ -11,14 +11,42 @@ const inventory: Inventory = {
 };
 beforeEach(() => { setActivePinia(createPinia()); vi.resetAllMocks(); });
 
-it("preserves local saves when remote reconciliation fails", async () => {
+it.each(["save", "remove"] as const)("%s returns to the inventory without waiting for Kuma", async operation => {
   vi.mocked(service.saveCondition).mockResolvedValue(inventory);
-  vi.mocked(service.reconcileMonitors).mockRejectedValue(new Error("Kuma offline"));
+  vi.mocked(service.removeCondition).mockResolvedValue(inventory);
+  let finishReconcile!: (value: Inventory) => void;
+  vi.mocked(service.reconcileMonitors).mockReturnValue(new Promise(resolve => { finishReconcile = resolve; }));
   const store = useSensorsStore();
-  expect(await store.save("sensor.battery", { kind: "numeric", operator: ">=", value: "20", interval: 60 })).toBe(true);
-  expect(store.inventory).toEqual(inventory);
-  expect(store.error).toContain("Saved locally");
+  let completed = false;
+  const mutation = operation === "save"
+    ? store.save("sensor.battery", { kind: "numeric", operator: ">=", value: "20", interval: 60 })
+    : store.remove("sensor.battery");
+  void mutation.then(() => { completed = true; });
+  try {
+    await vi.waitFor(() => {
+      expect(completed).toBe(true);
+      expect(store.busy).toBe(false);
+    });
+    expect(await mutation).toBe(true);
+    expect(store.inventory).toEqual(inventory);
+    expect(service.reconcileMonitors).not.toHaveBeenCalled();
+    const refreshed = { ...inventory, total: 1 };
+    vi.mocked(service.listSensors).mockResolvedValue(refreshed);
+    await store.load();
+    expect(store.inventory).toEqual(refreshed);
+  } finally {
+    finishReconcile(inventory);
+    await mutation;
+  }
+});
+
+it("keeps a failed save visible without starting reconciliation", async () => {
+  vi.mocked(service.saveCondition).mockRejectedValue(new Error("Database unavailable"));
+  const store = useSensorsStore();
+  expect(await store.save("sensor.battery", { kind: "numeric", operator: ">=", value: "20", interval: 60 })).toBe(false);
+  expect(store.error).toBe("Database unavailable");
   expect(store.busy).toBe(false);
+  expect(service.reconcileMonitors).not.toHaveBeenCalled();
 });
 
 it("renders load failure state without claiming an empty success", async () => {
@@ -35,7 +63,6 @@ it("does not overwrite a save with an older inventory request", async () => {
   vi.mocked(service.listSensors).mockReturnValue(new Promise((resolve) => { finishLoad = resolve; }));
   const saved = { ...inventory, total: 10 };
   vi.mocked(service.saveCondition).mockResolvedValue(saved);
-  vi.mocked(service.reconcileMonitors).mockResolvedValue(saved);
   const store = useSensorsStore();
   const loading = store.load();
   await store.save("sensor.battery", { kind: "numeric", operator: ">=", value: "20", interval: 60 });

@@ -29,7 +29,7 @@ export const useSensorsStore = defineStore("sensors", () => {
     }
   }
 
-  async function mutate(operation: () => Promise<Inventory>, apply = false): Promise<boolean> {
+  async function mutate(operation: () => Promise<Inventory>): Promise<boolean> {
     generation += 1;
     busy.value = true;
     error.value = null;
@@ -37,13 +37,6 @@ export const useSensorsStore = defineStore("sensors", () => {
     try {
       inventory.value = await operation();
       saved = true;
-      if (apply) {
-        try {
-          inventory.value = await sensors.reconcileMonitors();
-        } catch (cause) {
-          error.value = `Saved locally, but Kuma sync failed: ${errorMessage(cause)}`;
-        }
-      }
     } catch (cause) {
       error.value = errorMessage(cause);
     } finally {
@@ -55,9 +48,9 @@ export const useSensorsStore = defineStore("sensors", () => {
   const sync = (): Promise<boolean> => mutate(sensors.syncSensors);
   const reconcile = (): Promise<boolean> => mutate(sensors.reconcileMonitors);
   const save = (entity: string, condition: Condition): Promise<boolean> =>
-    mutate(() => sensors.saveCondition(entity, condition), true);
+    mutate(() => sensors.saveCondition(entity, condition));
   const remove = (entity: string): Promise<boolean> =>
-    mutate(() => sensors.removeCondition(entity), true);
+    mutate(() => sensors.removeCondition(entity));
   async function deleteSensor(entity: string, confirmation: string): Promise<boolean> {
     const removed = await mutate(() => sensors.deleteSensor(entity, confirmation));
     if (removed) {

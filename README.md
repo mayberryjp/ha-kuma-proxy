@@ -71,8 +71,13 @@ Do not expose this administration app directly to the internet.
 
 Click **Sync sensors**, select a device or integration, and configure a sensor's
 healthy condition. For example, battery `>= 20` means healthy at 20 and above.
-**Synced** means the monitor configuration was delivered, not that its live check
-is UP. Notifications must be configured in Uptime Kuma.
+The editor closes once the condition is saved locally. **Pending** means the
+background worker has not yet delivered it to Kuma (up to the configured
+`RECONCILE_INTERVAL_SECONDS`, 60 seconds by default, plus processing time).
+The page refreshes status every 10 seconds without blocking the next edit.
+Monitor removals are also queued for the worker. **Synced** means the monitor
+configuration was delivered, not that its live check is UP.
+Notifications must be configured in Uptime Kuma.
 
 Check startup status and logs with:
 
