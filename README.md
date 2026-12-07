@@ -5,6 +5,111 @@ SQLite stores HA sensor inventory, observed enum states, healthy conditions, and
 managed Kuma monitor IDs. The app discovers HA entities and manages registry cleanup; Kuma
 polls each monitored entity's exact `/api/states/<entity_id>` endpoint.
 
+## Install with Docker Compose
+
+The published image is **`docker.io/mayberry4477/ha-kuma-proxy:latest`**.
+One container runs the frontend, API, and background worker. SQLite data lives in
+the persistent `sensor-data` volume. No local Python, Node.js, or source build is
+required. Home Assistant, Uptime Kuma, and its API sidecar run separately.
+
+### Prerequisites
+
+- Docker Engine or Docker Desktop with Docker Compose v2 (`docker compose`).
+- A running Home Assistant instance and a long-lived access token.
+- A running Uptime Kuma instance and the
+  [uptime-kuma-v2-api sidecar](https://github.com/mayberryjp/uptime-kuma-v2-api),
+  with an API key and JSON-query monitor support. See [Sidecar compatibility](#sidecar-compatibility).
+- The app must reach HA and the sidecar. **Kuma itself must also resolve and reach
+  the HA address**, because Kuma performs the sensor checks directly.
+
+### 1. Get the Compose file
+
+Save [docker-compose.yml](docker-compose.yml) in a dedicated installation folder.
+For example, in PowerShell:
+
+```powershell
+New-Item -ItemType Directory -Path ha-kuma-proxy; Set-Location ha-kuma-proxy; Invoke-WebRequest -Uri https://raw.githubusercontent.com/mayberryjp/ha-kuma-proxy/main/docker-compose.yml -OutFile docker-compose.yml
+```
+
+The file already references the published image; you do not need to clone the
+source repository or build an image.
+
+### 2. Configure your connections
+
+Create a file named `.env` beside `docker-compose.yml`, replacing the example
+values with your actual addresses and credentials:
+
+```dotenv
+HA_BEARER_TOKEN=replace-with-your-ha-long-lived-token
+HA_BASE_URL=https://ha.example.net
+UK_V2_BASE_URL=http://kuma-api.example.net:8000
+UK_V2_API_KEY=replace-with-your-sidecar-api-key
+```
+
+Compose reads this file automatically. You can instead supply these variables
+through your deployment environment or secret manager. Never commit or share
+the `.env` file. Existing shell environment variables take precedence over it.
+
+Create the HA token in your HA profile under **Long-lived access tokens**.
+Use an administrator token if you intend to delete HA registry entities.
+Use origin URLs: do not append `/api` to the HA URL or `/v1` to the sidecar URL.
+`localhost` inside a container refers to that container, not your HA or Kuma host.
+See [Configuration](#configuration) for permissions and network security.
+
+### 3. Start the app
+
+From the installation folder:
+
+```powershell
+docker compose up -d --pull always app
+```
+
+This pulls the image and starts the app. Open **http://127.0.0.1:8000** on the
+Docker host. The supplied Compose file binds only to loopback; remote access
+requires an authenticated reverse proxy or an intentional private-network binding.
+Do not expose this administration app directly to the internet.
+
+Click **Sync sensors**, select a device or integration, and configure a sensor's
+healthy condition. For example, battery `>= 20` means healthy at 20 and above.
+**Synced** means the monitor configuration was delivered, not that its live check
+is UP. Notifications must be configured in Uptime Kuma.
+
+Check startup status and logs with:
+
+```powershell
+docker compose ps; docker compose logs --tail 100 app
+```
+
+`/health` checks app liveness; `/ready` also checks the database, HA, and sidecar.
+If pulling reports access denied or a missing image, the publisher must first
+complete an image release; see [Publishing the image](#publishing-the-image).
+
+### Update or restart
+
+Run updates from the **same installation folder**, keeping the same Compose
+project name and volume:
+
+```powershell
+docker compose up -d --pull always app
+```
+
+This pulls `latest` and recreates the app when the image changes, preserving
+SQLite inventory and rules. Back up your data before updating.
+After changing credentials in `.env`, apply them with:
+
+```powershell
+docker compose up -d --force-recreate app
+```
+
+For a restart without changing the image or environment:
+
+```powershell
+docker compose restart app
+```
+
+**Do not run `docker compose down -v`** unless you intend to delete the database.
+See [Container operation and backups](#container-operation-and-backups).
+
 ## Features
 
 - A compact single-page interface with Home Assistant cyan accents, Kuma-style
@@ -56,27 +161,33 @@ battery `>= 20` means UP at 20 and above. Temperature `< 30` means DOWN at 30.
 The generated JSONata expression returns a Boolean; Kuma compares it `== true`.
 The UI's "Synced" label describes configuration delivery, **not live monitor health**.
 
-## Required sidecar patch
+## Sidecar compatibility
 
-Your [uptime-kuma-v2-api fork](https://github.com/mayberryjp/uptime-kuma-v2-api)
-does not currently expose `json-query`. Apply the included
+The [uptime-kuma-v2-api fork](https://github.com/mayberryjp/uptime-kuma-v2-api)
+must support creating, reading, and updating `json-query` monitors, including
+their query expressions and Authorization headers. If your deployed version lacks
+this support, apply the included
 [compatibility patch](patches/uptime-kuma-v2-api-json-query.patch) in that repository,
 then rebuild/redeploy the sidecar. It adds the type, default payload, validated
 query fields, and query/header patch support. It does not expose bearer credentials
 in monitor read responses.
 
 ```powershell
-Set-Location C:\path\to\uptime-kuma-v2-api; git apply C:\vscode_projects\ha_kuma_proxy\patches\uptime-kuma-v2-api-json-query.patch
+git clone https://github.com/mayberryjp/uptime-kuma-v2-api.git; Set-Location uptime-kuma-v2-api; Invoke-WebRequest -Uri https://raw.githubusercontent.com/mayberryjp/ha-kuma-proxy/main/patches/uptime-kuma-v2-api-json-query.patch -OutFile ha-kuma-json-query.patch; git apply --check .\ha-kuma-json-query.patch; git apply .\ha-kuma-json-query.patch
 ```
 
-Do not configure real monitors before deploying the patched sidecar.
+Run these commands from a parent folder, not inside the app's installation folder.
+Only apply the patch if its check succeeds and the changes are not already present;
+otherwise use a compatible sidecar version. Follow the sidecar's own build/deployment
+instructions. Do not configure real monitors until compatibility is confirmed.
 
 ## Configuration
 
 All deployment variables are listed in [docker-compose.yml](docker-compose.yml).
 Supply credentials in your deployment environment or secret manager; do not put
-them in source control. For local development, the backend also reads an ignored
-`.env` file, or accepts normal process environment variables:
+them in source control. Compose reads the `.env` file beside its configuration; for local development,
+the backend also reads `.env` or accepts normal process environment variables.
+The repository excludes `.env` from Git:
 
 | Variable | Meaning / default |
 | --- | --- |
@@ -115,7 +226,14 @@ The same-origin frontend does not require CORS.
 ## Local development (PowerShell)
 
 Use Python 3.12+ and Node.js 22.12+ (or current Node.js 24/26).
-Set the four required variables in each backend terminal first.
+Clone the source repository if you installed using only the Compose file:
+
+```powershell
+git clone https://github.com/mayberryjp/ha-kuma-proxy.git; Set-Location ha-kuma-proxy
+```
+
+Create `.env` in the repository root as shown in the install instructions, or set
+the four required variables in each backend terminal first.
 
 ```powershell
 python -m venv .venv; .\.venv\Scripts\python.exe -m pip install -e ".[dev]"; .\.venv\Scripts\alembic.exe upgrade head
@@ -142,14 +260,30 @@ Set-Location frontend; npm ci; npm run dev
 Open `http://127.0.0.1:3030`. Production serves the frontend and API together on
 port 8000 from the combined image.
 
-## Container deployment
+## Building from source (optional)
+
+Normal installation uses the published image and does not require this step.
+From a source checkout, build a local image with the tag referenced by Compose:
 
 ```powershell
-docker build -t ha-kuma-proxy:dev .; docker compose up -d
+docker build -t docker.io/mayberry4477/ha-kuma-proxy:latest .; docker compose up -d --pull never app
 ```
 
 For restricted build networks, pass `--build-arg PIP_INDEX_URL=<approved-mirror-url>`
 to `docker build`. Keep credentials out of build arguments.
+
+## Publishing the image
+
+The [publish workflow](.github/workflows/docker-publish.yml) runs quality checks
+and publishes `docker.io/mayberry4477/ha-kuma-proxy:latest` and a commit-SHA tag
+after successful pushes to `main`.
+Repository administrators must configure GitHub Actions secrets
+`DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN`; the account/token must be able to push
+to `mayberry4477/ha-kuma-proxy` on Docker Hub. Make the Docker Hub repository public
+for unauthenticated installation. A failed Docker Hub login does not publish an
+image; correct the secrets and rerun the workflow before asking users to pull it.
+
+## Container operation and backups
 
 Compose defines only this app; HA and the Kuma sidecar are externally managed.
 The named volume preserves SQLite inventory and rules. Back up the SQLite database
