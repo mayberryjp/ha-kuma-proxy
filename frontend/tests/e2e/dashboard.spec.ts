@@ -358,9 +358,12 @@ test("2000 sensors use left group navigation and one paginated table with preser
   await page.getByRole("button", { name: "Configure Sensor 0 condition", exact: true }).click();
   await page.getByLabel("Threshold for Sensor 0", { exact: true }).fill("42");
   await page.getByRole("button", { name: "Close Sensor 0 editor", exact: true }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   await page.getByRole("button", { name: "Configure Sensor 1 condition", exact: true }).click();
   await expect(page.locator(".inline-condition")).toHaveCount(1);
   await expect(page.getByLabel("Threshold for Sensor 0", { exact: true })).toHaveCount(0);
+  await expect.poll(() => page.getByRole("dialog", { name: "Configure Sensor 1", exact: true })
+    .evaluate(element => element.contains(document.activeElement))).toBe(true);
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Configure Sensor 1 condition", exact: true })).toBeFocused();
