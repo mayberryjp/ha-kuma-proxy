@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import type { Inventory, Rule } from "../../src/types/domain";
+import { dashboardResponse } from "./inventory";
 
 test("saving closes the editor while pending and polling updates sync status", async ({ page }) => {
   const data: Inventory = {
@@ -13,7 +14,7 @@ test("saving closes the editor while pending and polling updates sync status", a
   };
   let reconciliations = 0;
   await page.route("**/api/**", async route => {
-    if (route.request().url().endsWith("/reconcile")) {
+    if (new URL(route.request().url()).pathname.endsWith("/reconcile")) {
       reconciliations += 1;
       await route.abort("timedout");
       return;
@@ -25,7 +26,7 @@ test("saving closes the editor while pending and polling updates sync status", a
         url: "http://ha/api/states/sensor.battery",
       };
     }
-    await route.fulfill({ json: data });
+    await route.fulfill({ json: dashboardResponse(data, route.request()) });
   });
   await page.clock.install();
   await page.goto("/");
@@ -58,7 +59,7 @@ for (const theme of ["sensorDark", "sensorLight"]) {
         { entity_id: "sensor.battery", name: "Battery", state: "20", unit: "%", kind: "numeric", options: [], device: "Hallway", integration: "mqtt", present: true, last_seen: "", rule: null },
       ],
     };
-    await page.route("**/api/**", route => route.fulfill({ json: data }));
+    await page.route("**/api/**", route => route.fulfill({ json: dashboardResponse(data, route.request()) }));
     await page.goto("/");
     await page.getByRole("button", { name: "Select Hallway", exact: true }).click();
     await page.getByRole("button", { name: "Configure Battery condition", exact: true }).click();
@@ -127,7 +128,7 @@ test("type-aware states save raw values and independent checks survive reopening
       data.items[0]!.rule = { ...route.request().postDataJSON(), monitor_id: 1, status: "synced",
         error: null, deleting: false, uncertain_create: false, query: "state", url: "http://ha/api/states/binary_sensor.door" };
     }
-    await route.fulfill({ json: data });
+    await route.fulfill({ json: dashboardResponse(data, route.request()) });
   });
   await page.goto("/");
   await page.getByRole("button", { name: "Select Hallway", exact: true }).click();
@@ -170,7 +171,7 @@ test("group routes restore selection on refresh and browser back/forward", async
       { entity_id: "binary_sensor.door", name: "Door", state: "off", unit: null, kind: "enum", options: ["on", "off"], device: "Kitchen", integration: "zha", present: true, last_seen: "", rule: null, details: { device_id: "kitchen-id" } },
     ],
   };
-  await page.route("**/api/**", route => route.fulfill({ json: data }));
+  await page.route("**/api/**", route => route.fulfill({ json: dashboardResponse(data, route.request()) }));
   await page.goto("/");
   await page.getByRole("button", { name: "Select Hallway / East #1", exact: true }).click();
   const hallwayURL = `/groups/device/${encodeURIComponent("Hallway / East #1")}`;
@@ -222,7 +223,7 @@ test("discover, configure numeric and enum conditions, edit and remove", async (
       if (sensor) sensor.rule = { ...request.postDataJSON(), monitor_id: 1, status: "synced", error: null, deleting: false, uncertain_create: false, query: "state", url: `http://ha/api/states/${entity}` } satisfies Rule;
     }
     if (request.method() === "DELETE") data.items[0]!.rule = null;
-    await route.fulfill({ json: data });
+    await route.fulfill({ json: dashboardResponse(data, route.request()) });
   });
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "Sensor monitors" })).toBeVisible();
@@ -278,7 +279,7 @@ test("40 entities flow to the page bottom without a card or inner scrolling", as
       present: true, last_seen: "2026-01-01T00:00:00Z", rule: null,
     })),
   };
-  await page.route("**/api/**", route => route.fulfill({ json: data }));
+  await page.route("**/api/**", route => route.fulfill({ json: dashboardResponse(data, route.request()) }));
   await page.goto("/groups/device/Hallway");
   await expect(page.locator(".sensor-row")).toHaveCount(40);
   const table = page.locator(".entity-table-scroll");
@@ -300,16 +301,23 @@ test("40 entities flow to the page bottom without a card or inner scrolling", as
 });
 
 test("2000 sensors use left group navigation and one paginated table with preserved drafts", async ({ page }) => {
-  const items = Array.from({ length: 2000 }, (_, index) => ({
+  const items: Inventory["items"] = Array.from({ length: 2000 }, (_, index) => ({
     entity_id: `sensor.test_${index}`, name: `Sensor ${index}`, state: "20", unit: "%",
     kind: "numeric", options: [], device: `Device ${Math.floor(index / 100)}`,
     integration: "mqtt", present: true, last_seen: "2026-01-01T00:00:00Z", rule: null,
     details: { device_id: `device-${Math.floor(index / 100)}`, manufacturer: "Acme", model: "Battery pack", device_class: "battery", last_changed: "2026-01-01T00:00:00Z" },
   }));
-  await page.route("**/api/**", route => route.fulfill({ json: {
+  const data: Inventory = {
     status: "ok", total: 2000, items,
     sync: { last_success: null, error: null, grouping_warning: null, interval_seconds: 300 },
-  } }));
+  };
+  const payloadSizes: number[] = [];
+  await page.route("**/api/**", route => {
+    expect(new URL(route.request().url()).pathname).not.toBe("/api/sensors");
+    const result = dashboardResponse(data, route.request());
+    payloadSizes.push(result.items.length);
+    return route.fulfill({ json: result });
+  });
   await page.goto("/");
   const navigation = page.getByRole("navigation", { name: "Sensor groups", exact: true });
   await expect(navigation.getByRole("button")).toHaveCount(20);
@@ -416,10 +424,6 @@ test("2000 sensors use left group navigation and one paginated table with preser
   await expect(page.getByRole("button", { name: "Configure Sensor 1 condition", exact: true })).toBeFocused();
   await page.getByRole("button", { name: "Configure Sensor 0 condition", exact: true }).click();
   await expect(page.getByLabel("Threshold for Sensor 0", { exact: true })).toHaveValue("42");
-  await page.route("**/api/sensors", route => route.fulfill({ json: {
-    status: "ok", total: 2000, items,
-    sync: { last_success: null, error: null, grouping_warning: null, interval_seconds: 300 },
-  } }));
   await page.getByRole("button", { name: "Close Sensor 0 editor", exact: true }).click();
   await page.getByRole("button", { name: "Sync sensors", exact: true }).click();
   await page.getByRole("button", { name: "Configure Sensor 0 condition", exact: true }).click();
@@ -454,6 +458,8 @@ test("2000 sensors use left group navigation and one paginated table with preser
   expect(stacked.paneTop).toBeGreaterThanOrEqual(stacked.navigationBottom);
   expect(await page.locator("body").evaluate(element => element.scrollWidth)).toBeLessThanOrEqual(390);
   await expectPageScrolling();
+  expect(payloadSizes[0]).toBe(0);
+  expect(Math.max(...payloadSizes)).toBe(50);
 });
 
 test("trash icon opens no-typing confirmation, cancellation is safe and failure can retry", async ({ page }) => {
@@ -471,7 +477,7 @@ test("trash icon opens no-typing confirmation, cancellation is safe and failure 
   let deletions = 0;
   await page.route("**/api/**", async route => {
     if (route.request().method() === "DELETE") {
-      expect(route.request().url()).toMatch(/\/api\/sensors\/sensor.battery$/);
+      expect(new URL(route.request().url()).pathname).toBe("/api/sensors/sensor.battery");
       expect(route.request().postDataJSON()).toEqual({ confirmation: "sensor.battery" });
       deletions += 1;
       if (deletions === 1) {
@@ -485,7 +491,7 @@ test("trash icon opens no-typing confirmation, cancellation is safe and failure 
       data.items = data.items.filter(sensor => sensor.entity_id !== "sensor.battery");
       data.total = data.items.length;
     }
-    await route.fulfill({ json: data });
+    await route.fulfill({ json: dashboardResponse(data, route.request()) });
   });
   await page.goto("/");
   await page.getByRole("button", { name: "Select Hallway", exact: true }).click();
@@ -543,7 +549,7 @@ test("deleting the last entity in the selected group clears the right pane witho
       data.items = data.items.filter(sensor => sensor.entity_id !== "sensor.battery");
       data.total = data.items.length;
     }
-    await route.fulfill({ json: data });
+    await route.fulfill({ json: dashboardResponse(data, route.request()) });
   });
   await page.goto("/");
   await page.getByRole("button", { name: "Select Hallway", exact: true }).click();
@@ -566,10 +572,10 @@ test("backend failure is visible", async ({ page }) => {
 
 test("theme preference persists and the single-page mobile layout fits", async ({ page }) => {
   await page.route("**/api/**", (route) => route.fulfill({
-    json: {
+    json: dashboardResponse({
       status: "ok", total: 0, items: [],
       sync: { last_success: null, error: null, grouping_warning: null, interval_seconds: 300 },
-    },
+    }, route.request()),
   }));
   await page.goto("/");
   await expect(page.locator(".v-application")).toHaveClass(/v-theme--sensorDark/);

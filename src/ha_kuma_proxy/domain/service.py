@@ -3,12 +3,14 @@ import json
 import logging
 import math
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 from uuid import uuid4
 
 from filelock import FileLock
-from sqlalchemy import Engine, select
+from pydantic import BaseModel, Field
+from sqlalchemy import Engine, and_, case, false, func, or_, select
 from sqlalchemy.orm import Session
+from sqlalchemy.sql import ColumnElement
 
 from ha_kuma_proxy.config import Settings
 from ha_kuma_proxy.db import database_path
@@ -17,6 +19,17 @@ from ha_kuma_proxy.domain.conditions import Condition, expression, monitor_paylo
 from ha_kuma_proxy.repository.models import Rule, Sensor, SyncState
 
 log = logging.getLogger(__name__)
+
+
+class InventoryQuery(BaseModel):
+    group_by: Literal["device", "integration", "domain"] = "device"
+    group_key: str | None = None
+    group_search: str = Field("", max_length=255)
+    search: str = Field("", max_length=255)
+    monitored_only: bool = False
+    availability: Literal["all", "missing", "unavailable"] = "all"
+    page: int = Field(1, ge=1)
+    limit: int = Field(50, ge=1, le=50)
 
 
 class ServiceError(Exception):
@@ -146,36 +159,129 @@ class Service:
                 log.error("Sensor sync failed: %s", exc)
                 raise
 
+    def _sensor_data(self, sensor: Sensor, rule: Rule | None) -> dict[str, Any]:
+        condition = rule_condition(rule) if rule else None
+        return {
+            "entity_id": sensor.entity_id, "name": sensor.name, "state": sensor.state,
+            "unit": sensor.unit, "kind": sensor.kind, "options": sensor.options,
+            "device": sensor.device, "integration": sensor.integration,
+            "present": sensor.present, "last_seen": sensor.last_seen,
+            "details": sensor.details,
+            "rule": {
+                **condition.model_dump(), "monitor_id": rule.monitor_id,
+                "status": rule.status, "error": rule.error, "deleting": rule.deleting,
+                "uncertain_create": rule.uncertain_create,
+                "query": expression(condition),
+                "url": f"{self.settings.ha_base_url}/api/states/{sensor.entity_id}",
+            } if rule and condition else None,
+        }
+
+    def _sync_status(self, session: Session) -> dict[str, Any]:
+        sync = session.get(SyncState, 1)
+        return {
+            "last_success": sync.last_success if sync else None,
+            "error": sync.error if sync else None,
+            "grouping_warning": sync.grouping_warning if sync else None,
+            "interval_seconds": self.settings.sync_interval_seconds,
+        }
+
     def listing(self) -> dict[str, Any]:
         with Session(self.engine) as session:
-            rules = {rule.entity_id: rule for rule in session.scalars(select(Rule))}
-            items = []
-            for sensor in session.scalars(select(Sensor).order_by(Sensor.name, Sensor.entity_id)):
-                rule = rules.get(sensor.entity_id)
-                condition = rule_condition(rule) if rule else None
-                items.append({
-                    "entity_id": sensor.entity_id, "name": sensor.name, "state": sensor.state,
-                    "unit": sensor.unit, "kind": sensor.kind, "options": sensor.options,
-                    "device": sensor.device, "integration": sensor.integration,
-                    "present": sensor.present, "last_seen": sensor.last_seen,
-                    "details": sensor.details,
-                    "rule": {
-                        **condition.model_dump(), "monitor_id": rule.monitor_id,
-                        "status": rule.status, "error": rule.error, "deleting": rule.deleting,
-                        "uncertain_create": rule.uncertain_create,
-                        "query": expression(condition),
-                        "url": f"{self.settings.ha_base_url}/api/states/{sensor.entity_id}",
-                    } if rule and condition else None,
-                })
-            sync = session.get(SyncState, 1)
+            rows = session.execute(
+                select(Sensor, Rule).outerjoin(Rule).order_by(Sensor.name, Sensor.entity_id)
+            )
+            items = [self._sensor_data(sensor, rule) for sensor, rule in rows]
             return {
                 "status": "ok", "items": items, "total": len(items),
-                "sync": {
-                    "last_success": sync.last_success if sync else None,
-                    "error": sync.error if sync else None,
-                    "grouping_warning": sync.grouping_warning if sync else None,
-                    "interval_seconds": self.settings.sync_interval_seconds,
-                },
+                "sync": self._sync_status(session),
+            }
+
+    def dashboard(self, query: InventoryQuery) -> dict[str, Any]:
+        device_key = func.coalesce(Sensor.details["device_id"].as_string(), Sensor.device)
+        key: ColumnElement[str]
+        title: ColumnElement[str]
+        if query.group_by == "device":
+            key = func.coalesce(device_key, "__unassigned")
+            title = func.coalesce(Sensor.device, "No device / registry unavailable")
+        elif query.group_by == "integration":
+            key = title = func.coalesce(Sensor.integration, "Integration unknown")
+        else:
+            key = title = func.substr(Sensor.entity_id, 1, func.instr(Sensor.entity_id, ".") - 1)
+        configured = and_(Rule.entity_id.is_not(None), Rule.deleting.is_(False))
+        counts = [
+            func.count().label("total"),
+            func.sum(case((configured, 1), else_=0)).label("configured"),
+            func.sum(case((Sensor.present.is_(False), 1), else_=0)).label("missing"),
+            func.sum(case((Rule.status == "error", 1), else_=0)).label("errors"),
+        ]
+        search_fields = [
+            Sensor.name, Sensor.entity_id, Sensor.device, Sensor.integration,
+            *(Sensor.details[field].as_string()
+              for field in ("manufacturer", "model", "device_class", "original_name")),
+        ]
+
+        with Session(self.engine) as session:
+            overview = dict(session.execute(
+                select(*counts).select_from(Sensor).outerjoin(Rule)
+            ).mappings().one())
+            overview = {name: value or 0 for name, value in overview.items()}
+            group_rows = session.execute(
+                select(key.label("key"), func.min(title).label("title"), *counts)
+                .select_from(Sensor).outerjoin(Rule).group_by(key)
+                .order_by(func.lower(func.min(title)), key)
+            ).mappings()
+            groups = [dict(row) for row in group_rows]
+            selected = next((dict(group) for group in groups
+                             if group["key"] == query.group_key), None)
+            needle = query.group_search.strip().lower()
+            if needle:
+                matching_keys = set(session.scalars(select(key).where(or_(
+                    func.lower(title).contains(needle, autoescape=True),
+                    *(func.lower(field).contains(needle, autoescape=True)
+                      for field in search_fields),
+                ))))
+                groups = [group for group in groups if group["key"] in matching_keys]
+            group_filter = key == query.group_key if query.group_key is not None else false()
+            if selected is not None:
+                selected["integrations"] = list(session.scalars(
+                    select(Sensor.integration).where(
+                        group_filter, Sensor.integration.is_not(None), Sensor.integration != "",
+                    ).distinct().order_by(Sensor.integration)
+                ))
+                selected["devices"] = session.scalar(
+                    select(func.count(func.distinct(device_key))).where(group_filter)
+                )
+                first = session.execute(select(
+                    Sensor.details["manufacturer"].as_string(),
+                    Sensor.details["model"].as_string(),
+                ).where(group_filter).order_by(Sensor.name, Sensor.entity_id).limit(1)).one()
+                selected["description"] = " ".join(str(value) for value in first if value)
+            filters = [group_filter]
+            needle = query.search.strip().lower()
+            if needle:
+                filters.append(or_(*(func.lower(field).contains(needle, autoescape=True)
+                                     for field in search_fields)))
+            if query.monitored_only:
+                filters.append(Rule.entity_id.is_not(None))
+            if query.availability == "missing":
+                filters.append(Sensor.present.is_(False))
+            elif query.availability == "unavailable":
+                filters.append(Sensor.state.in_(["unknown", "unavailable"]))
+            matched = session.scalar(
+                select(func.count()).select_from(Sensor).outerjoin(Rule).where(*filters)
+            ) or 0
+            page = min(query.page, max(1, math.ceil(matched / query.limit)))
+            rows = session.execute(
+                select(Sensor, Rule).outerjoin(Rule).where(*filters)
+                .order_by(Sensor.name, Sensor.entity_id)
+                .offset((page - 1) * query.limit).limit(query.limit)
+            )
+            return {
+                "status": "ok", "total": overview["total"], "overview": overview,
+                "groups": groups, "selected_group": selected,
+                "items": [self._sensor_data(sensor, rule) for sensor, rule in rows],
+                "matched": matched, "page": page, "limit": query.limit,
+                "sync": self._sync_status(session),
             }
 
     def save(self, entity_id: str, condition: Condition) -> None:

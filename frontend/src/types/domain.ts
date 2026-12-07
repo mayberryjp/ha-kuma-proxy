@@ -53,3 +53,36 @@ export interface Inventory {
     interval_seconds: number;
   };
 }
+
+export interface InventoryQuery {
+  group_by: "device" | "integration" | "domain";
+  group_key?: string;
+  group_search: string;
+  search: string;
+  monitored_only: boolean;
+  availability: "all" | "missing" | "unavailable";
+  page: number;
+  limit: number;
+}
+
+export interface SensorGroup {
+  key: string;
+  title: string;
+  total: number;
+  configured: number;
+  missing: number;
+  errors: number;
+}
+
+export interface Dashboard extends Inventory {
+  overview: { total: number; configured: number; missing: number; errors: number };
+  groups: SensorGroup[];
+  selected_group: (SensorGroup & {
+    integrations: string[];
+    devices: number;
+    description: string;
+  }) | null;
+  matched: number;
+  page: number;
+  limit: number;
+}

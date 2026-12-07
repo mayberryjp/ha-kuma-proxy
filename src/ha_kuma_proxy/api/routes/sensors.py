@@ -5,7 +5,7 @@ from bottle import HTTPError, request, response
 from pydantic import BaseModel
 
 from ha_kuma_proxy.domain.conditions import Condition
-from ha_kuma_proxy.domain.service import Service
+from ha_kuma_proxy.domain.service import InventoryQuery, Service
 
 
 class DeleteSensorRequest(BaseModel):
@@ -16,6 +16,23 @@ def register_sensor_routes(
     app: Any, service: Service,
     endpoint: Callable[[Callable[..., Any]], Callable[..., Any]],
 ) -> None:
+    def dashboard_query() -> InventoryQuery:
+        return InventoryQuery.model_validate(dict(request.query))
+
+    def mutation_query() -> InventoryQuery | None:
+        view = request.query.get("view")
+        if view not in {None, "dashboard"}:
+            raise HTTPError(422, "view must be dashboard")
+        return dashboard_query() if view == "dashboard" else None
+
+    def result(query: InventoryQuery | None) -> dict[str, Any]:
+        return service.dashboard(query) if query is not None else service.listing()
+
+    @app.get("/api/dashboard")
+    @endpoint
+    def dashboard() -> dict[str, Any]:
+        return service.dashboard(dashboard_query())
+
     @app.get("/api/sensors")
     @endpoint
     def listing() -> dict[str, Any]:
@@ -34,34 +51,39 @@ def register_sensor_routes(
     @app.post("/api/sync")
     @endpoint
     def sync() -> dict[str, Any]:
+        query = mutation_query()
         service.sync()
-        return service.listing()
+        return result(query)
 
     @app.post("/api/reconcile")
     @endpoint
     def reconcile() -> dict[str, Any]:
+        query = mutation_query()
         service.reconcile()
-        return service.listing()
+        return result(query)
 
     @app.put("/api/sensors/<entity_id>/rule")
     @endpoint
     def save(entity_id: str) -> dict[str, Any]:
+        query = mutation_query()
         service.save(entity_id, Condition.model_validate(request.json))
         response.status = 202
-        return service.listing()
+        return result(query)
 
     @app.delete("/api/sensors/<entity_id>/rule")
     @endpoint
     def remove(entity_id: str) -> dict[str, Any]:
+        query = mutation_query()
         service.remove(entity_id)
         response.status = 202
-        return service.listing()
+        return result(query)
 
     @app.delete("/api/sensors/<entity_id>")
     @endpoint
     def delete_sensor(entity_id: str) -> dict[str, Any]:
+        query = mutation_query()
         body = DeleteSensorRequest.model_validate(request.json)
         if body.confirmation != entity_id:
             raise HTTPError(422, "Confirm deletion by entering the exact HA entity ID")
         service.delete_sensor(entity_id)
-        return service.listing()
+        return result(query)

@@ -74,7 +74,8 @@ healthy condition. For example, battery `>= 20` means healthy at 20 and above.
 The editor closes once the condition is saved locally. **Pending** means the
 background worker has not yet delivered it to Kuma (up to the configured
 `RECONCILE_INTERVAL_SECONDS`, 60 seconds by default, plus processing time).
-The page refreshes status every 10 seconds without blocking the next edit.
+The page refreshes only the current sensor page and group summaries every 10
+seconds without blocking the next edit; it does not download the full inventory.
 Monitor removals are also queued for the worker. **Synced** means the monitor
 configuration was delivered, not that its live check is UP.
 Notifications must be configured in Uptime Kuma.
@@ -129,8 +130,10 @@ See [Container operation and backups](#container-operation-and-backups).
 - A searchable left navigator for devices, integrations, and domains, with one
   selected group's entity table on the right. Group selections use shareable
   `/groups/<device|integration|domain>/<group key>` URLs, so refresh and browser
-  back/forward restore the selected group. Explicit 50-row pages keep 2000+
-  sensors manageable; group navigation scrolls independently.
+  back/forward restore the selected group. Grouping, searches, filters, counts,
+  and pagination run server-side against SQLite. The browser receives compact
+  group summaries and at most 50 sensor records, not the entire inventory;
+  group navigation scrolls independently.
 - Integration and device context appears above the selected table; sensor identity, condition,
   state, configuration status, and last seen remain in each row. Expand details for
   device class, manufacturer/model, original name, category, timestamps, known enum states, and
@@ -335,7 +338,16 @@ over unsafe automatic retries.
 ## API
 
 - `GET /health`, `GET /ready`
+- `GET /api/dashboard` returns group summaries, overall counts, sync metadata,
+  and at most 50 sensors from the selected group. With no group selected it
+  returns no sensor records. Query parameters: `group_by` (`device`, `integration`,
+  or `domain`), `group_key`, `group_search`, `search`, `monitored_only` (Boolean),
+  `availability` (`all`, `missing`, or `unavailable`), `page` (1-based), and
+  `limit` (1-50, default 50). `total` is the overall inventory count; `matched`
+  is the selected group's filtered count. The response includes the clamped
+  `page`, `limit`, `groups`, `selected_group`, and `overview` counts.
 - `GET /api/sensors` returns all sensors, conditions, sync metadata; `limit`/`offset` opt-in.
+  This legacy/export endpoint is not used by the dashboard.
 - `POST /api/sync` refreshes HA inventory and prunes deleted, unconfigured sensors
   after successful registry discovery.
 - `PUT /api/sensors/<entity_id>/rule` saves `{kind, operator, value, interval}`.
@@ -348,6 +360,9 @@ over unsafe automatic retries.
 
 Mutations require `Content-Type: application/json`; POST bodies may be `{}`.
 Rule save/removal returns HTTP 202 because persistence is not proof of remote delivery.
+The dashboard adds `view=dashboard` and its current query parameters to mutations,
+so their responses also contain only the current page and group summaries.
+Legacy callers that omit `view` retain full inventory responses.
 Errors use `{status:"error", code, error}` and do not expose external response bodies.
 
 ## Browsing and cleaning up sensors

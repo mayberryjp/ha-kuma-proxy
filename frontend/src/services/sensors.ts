@@ -1,24 +1,28 @@
 import api from "@/services/api";
-import type { Condition, Inventory } from "@/types/domain";
+import type { Condition, Dashboard, InventoryQuery } from "@/types/domain";
 
-export async function listSensors(): Promise<Inventory> {
-  return (await api.get<Inventory>("/sensors")).data;
+export async function listSensors(query: InventoryQuery, signal?: AbortSignal): Promise<Dashboard> {
+  return (await api.get<Dashboard>("/dashboard", { params: query, signal })).data;
 }
-export async function syncSensors(): Promise<Inventory> {
-  return (await api.post<Inventory>("/sync", {})).data;
+export async function syncSensors(query: InventoryQuery): Promise<Dashboard> {
+  return (await api.post<Dashboard>("/sync", {}, { params: { ...query, view: "dashboard" } })).data;
 }
-export async function reconcileMonitors(): Promise<Inventory> {
-  return (await api.post<Inventory>("/reconcile", {})).data;
+export async function reconcileMonitors(query: InventoryQuery): Promise<Dashboard> {
+  return (await api.post<Dashboard>("/reconcile", {}, { params: { ...query, view: "dashboard" } })).data;
 }
-export async function saveCondition(entityId: string, condition: Condition): Promise<Inventory> {
-  return (await api.put<Inventory>(`/sensors/${encodeURIComponent(entityId)}/rule`, condition)).data;
+export async function saveCondition(entityId: string, condition: Condition, query: InventoryQuery): Promise<Dashboard> {
+  return (await api.put<Dashboard>(`/sensors/${encodeURIComponent(entityId)}/rule`, condition, {
+    params: { ...query, view: "dashboard" },
+  })).data;
 }
-export async function removeCondition(entityId: string): Promise<Inventory> {
-  return (await api.delete<Inventory>(`/sensors/${encodeURIComponent(entityId)}/rule`)).data;
+export async function removeCondition(entityId: string, query: InventoryQuery): Promise<Dashboard> {
+  return (await api.delete<Dashboard>(`/sensors/${encodeURIComponent(entityId)}/rule`, {
+    params: { ...query, view: "dashboard" },
+  })).data;
 }
 
-export async function deleteSensor(entityId: string, confirmation: string): Promise<Inventory> {
-  return (await api.delete<Inventory>(`/sensors/${encodeURIComponent(entityId)}`, {
-    data: { confirmation },
+export async function deleteSensor(entityId: string, confirmation: string, query: InventoryQuery): Promise<Dashboard> {
+  return (await api.delete<Dashboard>(`/sensors/${encodeURIComponent(entityId)}`, {
+    data: { confirmation }, params: { ...query, view: "dashboard" },
   })).data;
 }
