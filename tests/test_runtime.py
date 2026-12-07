@@ -40,7 +40,7 @@ def test_container_migrates_before_starting_supervisor(runtime_database, monkeyp
             assert "ha_kuma_rules" in inspect(connection).get_table_names()
         launches.append((file, args))
 
-    monkeypatch.setattr(runtime.os, "execvp", start_supervisor)
+    monkeypatch.setattr(runtime.os, "execv", start_supervisor)
     runtime.main()
     runtime.wait_for_migrations(Settings())
     with runtime_database.begin() as connection:
@@ -56,8 +56,8 @@ def test_container_migrates_before_starting_supervisor(runtime_database, monkeyp
             text("SELECT last_success FROM ha_kuma_sync_state WHERE id = 1")
         ).scalar_one() == f"deployment-{deployment}"
     assert launches == [
-        ("supervisord", ["supervisord", "-c", "/app/supervisord.conf", "-n"]),
-        ("supervisord", ["supervisord", "-c", "/app/supervisord.conf", "-n"]),
+        ("/usr/local/bin/supervisord", ["supervisord", "-c", "/app/supervisord.conf", "-n"]),
+        ("/usr/local/bin/supervisord", ["supervisord", "-c", "/app/supervisord.conf", "-n"]),
     ]
 
 
@@ -78,10 +78,10 @@ def test_container_upgrades_existing_database(runtime_database, monkeypatch):
             assert {"availability_check", "value_check"} <= columns
         launches.append(file)
 
-    monkeypatch.setattr(runtime.os, "execvp", start_supervisor)
+    monkeypatch.setattr(runtime.os, "execv", start_supervisor)
     runtime.main()
 
-    assert launches == ["supervisord"]
+    assert launches == ["/usr/local/bin/supervisord"]
 
 
 def test_container_does_not_start_supervisor_when_migration_fails(runtime_database, monkeypatch):
@@ -92,7 +92,7 @@ def test_container_does_not_start_supervisor_when_migration_fails(runtime_databa
         raise failure
 
     monkeypatch.setattr(runtime.command, "upgrade", fail_migration)
-    monkeypatch.setattr(runtime.os, "execvp", lambda file, args: launches.append(file))
+    monkeypatch.setattr(runtime.os, "execv", lambda file, args: launches.append(file))
 
     with pytest.raises(OperationalError) as error:
         runtime.main()

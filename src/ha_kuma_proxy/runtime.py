@@ -43,7 +43,11 @@ def main() -> None:
     if args.process in {"container", "migrate"}:
         command.upgrade(Config("alembic.ini"), "head")
         if args.process == "container":
-            os.execvp("supervisord", ["supervisord", "-c", "/app/supervisord.conf", "-n"])
+            # Fixed image-owned executable and arguments; no shell.
+            os.execv(  # nosec B606
+                "/usr/local/bin/supervisord",
+                ["supervisord", "-c", "/app/supervisord.conf", "-n"],
+            )
         return
     wait_for_migrations(settings)
     if args.process == "api":
