@@ -120,6 +120,25 @@ def test_dashboard_clamps_pages_and_retains_legacy_listing(app):
     assert len(app.get("/api/sensors").json["items"]) == 3
 
 
+def test_device_group_descriptions_use_available_metadata_without_loading_sensors(app, service):
+    with Session(service.engine) as session, session.begin():
+        session.get(Sensor, "binary_sensor.door").details = {
+            "manufacturer": "REOLINK", "model": "RLC-1224A",
+        }
+        session.get(Sensor, "sensor.mode").details = {"model": "Model only"}
+    result = app.get("/api/dashboard").json
+    assert result["items"] == []
+    descriptions = {group["key"]: group["description"] for group in result["groups"]}
+    assert descriptions["Hallway"] == "REOLINK RLC-1224A"
+    assert descriptions["__unassigned"] == "Model only"
+    groups = app.get("/api/dashboard", params={"group_by": "integration"}).json["groups"]
+    assert all(group["description"] == "" for group in groups)
+    with Session(service.engine) as session, session.begin():
+        session.get(Sensor, "binary_sensor.door").details = {}
+    groups = app.get("/api/dashboard").json["groups"]
+    assert next(group for group in groups if group["key"] == "Hallway")["description"] == ""
+
+
 @pytest.mark.parametrize("params", [
     {"group_by": "invalid"}, {"page": 0}, {"limit": 51}, {"limit": -1},
     {"availability": "invalid"}, {"monitored_only": "invalid"}, {"search": "x" * 256},

@@ -9,6 +9,8 @@ export function dashboardResponse(data: Inventory, request: Request): Dashboard 
     : mode === "integration" ? sensor.integration ?? "Integration unknown" : sensor.entity_id.split(".")[0]!;
   const title = (sensor: Sensor): string => mode === "device"
     ? sensor.device ?? "No device / registry unavailable" : key(sensor);
+  const description = (sensor: Sensor): string =>
+    [sensor.details?.manufacturer, sensor.details?.model].filter(Boolean).join(" ");
   const matches = (sensor: Sensor, needle: string): boolean => [
     sensor.name, sensor.entity_id, sensor.device, sensor.integration, sensor.details?.manufacturer,
     sensor.details?.model, sensor.details?.device_class, sensor.details?.original_name,
@@ -28,7 +30,10 @@ export function dashboardResponse(data: Inventory, request: Request): Dashboard 
   const groups = [...grouped].filter(([, items]) =>
     title(items[0]!).toLowerCase().includes(groupSearch.toLowerCase()) ||
     items.some(item => matches(item, groupSearch)),
-  ).map(([key, items]) => ({ key, title: title(items[0]!), ...counts(items) }));
+  ).map(([key, items]) => ({
+    key, title: title(items[0]!), description: mode === "device"
+      ? items.map(description).filter(Boolean).sort()[0] ?? "" : "", ...counts(items),
+  }));
   const selected = grouped.get(params.get("group_key") ?? "");
   const selectedGroup = selected ? {
     key: key(selected[0]!), title: title(selected[0]!), ...counts(selected),

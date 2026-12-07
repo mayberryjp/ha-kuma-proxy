@@ -68,6 +68,7 @@ export interface InventoryQuery {
 export interface SensorGroup {
   key: string;
   title: string;
+  description: string;
   total: number;
   configured: number;
   missing: number;
@@ -80,7 +81,6 @@ export interface Dashboard extends Inventory {
   selected_group: (SensorGroup & {
     integrations: string[];
     devices: number;
-    description: string;
   }) | null;
   matched: number;
   page: number;

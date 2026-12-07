@@ -8,7 +8,7 @@ from uuid import uuid4
 
 from filelock import FileLock
 from pydantic import BaseModel, Field
-from sqlalchemy import Engine, and_, case, false, func, or_, select
+from sqlalchemy import Engine, and_, case, false, func, literal, or_, select
 from sqlalchemy.orm import Session
 from sqlalchemy.sql import ColumnElement
 
@@ -207,6 +207,10 @@ class Service:
             key = title = func.coalesce(Sensor.integration, "Integration unknown")
         else:
             key = title = func.substr(Sensor.entity_id, 1, func.instr(Sensor.entity_id, ".") - 1)
+        description = func.trim(
+            func.coalesce(Sensor.details["manufacturer"].as_string(), "") + " "
+            + func.coalesce(Sensor.details["model"].as_string(), "")
+        ) if query.group_by == "device" else literal("")
         configured = and_(Rule.entity_id.is_not(None), Rule.deleting.is_(False))
         counts = [
             func.count().label("total"),
@@ -226,7 +230,11 @@ class Service:
             ).mappings().one())
             overview = {name: value or 0 for name, value in overview.items()}
             group_rows = session.execute(
-                select(key.label("key"), func.min(title).label("title"), *counts)
+                select(
+                    key.label("key"), func.min(title).label("title"),
+                    func.coalesce(func.min(func.nullif(description, "")), "").label("description"),
+                    *counts,
+                )
                 .select_from(Sensor).outerjoin(Rule).group_by(key)
                 .order_by(func.lower(func.min(title)), key)
             ).mappings()
@@ -255,7 +263,9 @@ class Service:
                     Sensor.details["manufacturer"].as_string(),
                     Sensor.details["model"].as_string(),
                 ).where(group_filter).order_by(Sensor.name, Sensor.entity_id).limit(1)).one()
-                selected["description"] = " ".join(str(value) for value in first if value)
+                selected["description"] = selected["description"] or " ".join(
+                    str(value) for value in first if value
+                )
             filters = [group_filter]
             needle = query.search.strip().lower()
             if needle:

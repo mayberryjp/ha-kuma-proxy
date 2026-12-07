@@ -27,13 +27,14 @@ body { margin: 0; }
 .group-navigation-controls .v-field__outline, .entity-toolbar .v-field__outline { opacity: 0.3; }
 .group-list { overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgba(var(--v-theme-on-surface), 0.1) transparent; }
 .group-list ul { list-style: none; padding: 6px 0; margin: 0; }
-.group-item { width: 100%; min-height: 48px; display: flex; align-items: center; text-align: left; padding: 8px 16px 8px 13px; margin-bottom: 8px; border-left: 3px solid transparent; color: inherit; font: inherit; transition: background-color 0.2s ease; }
-.group-icon-container { width: 40px; min-width: 40px; display: flex; align-items: center; justify-content: center; }
+.group-item { width: 100%; min-height: 48px; display: grid; grid-template-columns: 40px minmax(0, 1fr) auto auto; align-items: center; text-align: left; padding: 8px 16px 8px 13px; margin-bottom: 8px; border-left: 3px solid transparent; color: inherit; font: inherit; transition: background-color 0.2s ease; }
+.group-icon-container { grid-column: 1; grid-row: 1 / span 2; width: 40px; min-width: 40px; display: flex; align-items: center; justify-content: center; }
 .group-item:not(.group-item-selected):hover { background: rgb(var(--v-theme-hover)); }
 .group-item-selected { background: rgba(var(--v-theme-selection), 0.2); border-left-color: rgb(var(--v-theme-selection)); }
-.group-item-title { flex: 1; min-width: 0; font-size: 14px; font-weight: 400; text-transform: uppercase; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.group-item-count { min-width: 40px; margin-left: 8px; text-align: right; font-size: 13px; font-weight: 700; white-space: nowrap; flex-shrink: 0; font-variant-numeric: tabular-nums; }
-.group-missing-icon { margin-left: 6px; flex-shrink: 0; }
+.group-item-title { grid-column: 2; grid-row: 1; min-width: 0; font-size: 14px; font-weight: 400; text-transform: uppercase; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.group-item-description { grid-column: 2 / -1; grid-row: 2; min-width: 0; margin-top: 2px; font-size: 10px; line-height: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.group-item-count { grid-column: 4; grid-row: 1; min-width: 40px; margin-left: 8px; text-align: right; font-size: 13px; font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.group-missing-icon { grid-column: 3; grid-row: 1; margin-left: 6px; }
 .group-list-empty { padding: 20px 16px; font-size: 0.8rem; }
 .entity-pane { min-width: 0; }
 .quickstats-background { background: rgb(var(--v-theme-surface-card)); padding: 5px; }

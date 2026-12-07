@@ -13,7 +13,9 @@ test("saving closes the editor while pending and polling updates sync status", a
     })),
   };
   let reconciliations = 0;
+  let reads = 0;
   await page.route("**/api/**", async route => {
+    if (route.request().method() === "GET") reads += 1;
     if (new URL(route.request().url()).pathname.endsWith("/reconcile")) {
       reconciliations += 1;
       await route.abort("timedout");
@@ -42,7 +44,11 @@ test("saving closes the editor while pending and polling updates sync status", a
   await page.getByRole("button", { name: "Close Temperature editor", exact: true }).click();
   data.items[0]!.rule!.status = "synced";
   data.items[0]!.rule!.monitor_id = 1;
+  const readsBeforePolling = reads;
   await page.clock.fastForward(10000);
+  await expect(page.locator('[data-entity="sensor.battery"]')).toContainText("Pending");
+  expect(reads).toBe(readsBeforePolling);
+  await page.clock.fastForward(50000);
   await expect(page.locator('[data-entity="sensor.battery"]')).toContainText("Synced");
   await page.getByRole("button", { name: "Edit Battery condition", exact: true }).click();
   await expect(page.getByLabel("Threshold for Battery", { exact: true })).toHaveValue("30");
@@ -56,11 +62,26 @@ for (const theme of ["sensorDark", "sensorLight"]) {
       status: "ok", total: 1,
       sync: { last_success: null, error: null, grouping_warning: null, interval_seconds: 300 },
       items: [
-        { entity_id: "sensor.battery", name: "Battery", state: "20", unit: "%", kind: "numeric", options: [], device: "Hallway", integration: "mqtt", present: true, last_seen: "", rule: null },
+        { entity_id: "sensor.battery", name: "Battery", state: "20", unit: "%", kind: "numeric", options: [], device: "Hallway", integration: "mqtt", present: true, last_seen: "", rule: null,
+          details: { manufacturer: "REOLINK", model: "RLC-1224A" } },
       ],
     };
     await page.route("**/api/**", route => route.fulfill({ json: dashboardResponse(data, route.request()) }));
     await page.goto("/");
+    const navigationItem = page.getByRole("button", { name: "Select Hallway", exact: true });
+    await expect(navigationItem.locator(".group-item-description")).toHaveText("REOLINK RLC-1224A");
+    await expect(navigationItem.locator(".group-item-description")).toHaveCSS("font-size", "10px");
+    const navigationLayout = await navigationItem.evaluate(element => {
+      const title = element.querySelector(".group-item-title")!.getBoundingClientRect();
+      const description = element.querySelector(".group-item-description")!.getBoundingClientRect();
+      const count = element.querySelector(".group-item-count")!.getBoundingClientRect();
+      return {
+        subtitleGap: description.top - title.bottom,
+        countAlignment: Math.abs(title.y + title.height / 2 - count.y - count.height / 2),
+      };
+    });
+    expect(navigationLayout.subtitleGap).toBeGreaterThanOrEqual(0);
+    expect(navigationLayout.countAlignment).toBeLessThan(1);
     await page.getByRole("button", { name: "Select Hallway", exact: true }).click();
     await page.getByRole("button", { name: "Configure Battery condition", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Configure Battery", exact: true });

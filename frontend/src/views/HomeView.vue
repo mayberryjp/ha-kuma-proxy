@@ -79,7 +79,7 @@ function activate(entity: string, panel: "condition" | "details" | "delete" | nu
 }
 let timer: ReturnType<typeof setInterval> | undefined;
 onMounted(() => {
-  timer = setInterval(() => { void store.load(); }, 10000);
+  timer = setInterval(() => { void store.load(); }, 60000);
 });
 onUnmounted(() => {
   if (timer) clearInterval(timer);
@@ -208,6 +208,11 @@ onUnmounted(() => {
                     class="group-item-title"
                     :title="item.title"
                   >{{ item.title }}</span>
+                  <span
+                    v-if="groupBy === 'device' && item.description"
+                    class="group-item-description muted"
+                    :title="item.description"
+                  >{{ item.description }}</span>
                   <v-icon
                     v-if="item.missing"
                     icon="mdi-alert-circle-outline"

@@ -74,7 +74,7 @@ healthy condition. For example, battery `>= 20` means healthy at 20 and above.
 The editor closes once the condition is saved locally. **Pending** means the
 background worker has not yet delivered it to Kuma (up to the configured
 `RECONCILE_INTERVAL_SECONDS`, 60 seconds by default, plus processing time).
-The page refreshes only the current sensor page and group summaries every 10
+The page refreshes only the current sensor page and group summaries every 60
 seconds without blocking the next edit; it does not download the full inventory.
 Monitor removals are also queued for the worker. **Synced** means the monitor
 configuration was delivered, not that its live check is UP.
@@ -156,7 +156,7 @@ See [Container operation and backups](#container-operation-and-backups).
   (150 characters max, truncated after uppercasing).
   Existing managed monitors receive the same naming format on their next reconciliation;
   HA entity names and the sensor inventory's display names remain unchanged.
-- Background discovery (300s default), reconciliation (60s), and UI refresh (10s).
+- Background discovery (300s default), reconciliation (60s), and UI refresh (60s).
 - Sync removes unconfigured entities absent from both HA states and its entity registry.
   Configured entities retain their inventory, condition, and monitor; Kuma reports DOWN on HA 404.
   Missing entities still in the registry are retained, as are all missing entities when
@@ -382,6 +382,8 @@ selection, typography, and flat card surfaces follow miteweb's `AppLayout.vue`,
 Choose Device, Integration, or Domain in the left navigator, search groups, and
 select an item to open its entity table on the right. Each navigation item shows
 `configured / total` on the same line as its name (for example, `0 / 4`).
+Device items show the HA-reported manufacturer and model in small text underneath
+the name when available.
 A warning icon identifies groups with missing entities; its tooltip gives the count.
 The selected group's header shows manufacturer/model and integration context.
 Search and availability/configured-only filters on the right affect only that
