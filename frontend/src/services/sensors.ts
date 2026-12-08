@@ -17,7 +17,7 @@ export async function saveCondition(entityId: string, condition: Condition, quer
 }
 export async function removeCondition(entityId: string, query: InventoryQuery): Promise<Dashboard> {
   return (await api.delete<Dashboard>(`/sensors/${encodeURIComponent(entityId)}/rule`, {
-    params: { ...query, view: "dashboard" },
+    data: {}, params: { ...query, view: "dashboard" },
   })).data;
 }
 
