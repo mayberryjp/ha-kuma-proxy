@@ -1245,7 +1245,11 @@ test("saved theme preference is honored without a toggle and the mobile layout f
   await page.reload();
   await expect(page.locator(".v-application")).toHaveClass(/v-theme--sensorLight/);
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(page.getByRole("navigation", { name: "Main navigation", exact: true })).toBeVisible();
+  const setup = page.getByRole("button", { name: "Open setup menu", exact: true });
+  await expect(setup).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Main navigation", exact: true })).toHaveCount(0);
+  await setup.click();
+  await expect(page.getByRole("navigation", { name: "Setup", exact: true })).toBeVisible();
   const width = await page.locator("body").evaluate(element => element.scrollWidth);
   expect(width).toBeLessThanOrEqual(390);
   await expect(page.getByRole("heading", { name: "Sensor monitors" })).toBeVisible();
