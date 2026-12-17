@@ -211,13 +211,35 @@ class Service:
             func.coalesce(Sensor.details["manufacturer"].as_string(), "") + " "
             + func.coalesce(Sensor.details["model"].as_string(), "")
         ) if query.group_by == "device" else literal("")
-        configured = and_(Rule.entity_id.is_not(None), Rule.deleting.is_(False))
+        metadata_description = func.min(func.nullif(description, ""))
+        group_description = func.coalesce(metadata_description, "")
+        if query.group_by == "device":
+            integration = func.nullif(func.trim(Sensor.integration), "")
+            integration_name = func.min(integration)
+            integration_description = func.upper(func.substr(integration_name, 1, 1)).concat(
+                func.substr(integration_name, 2)
+            ).concat(" integration")
+            group_description = func.coalesce(
+                metadata_description,
+                case(
+                    (func.count(func.distinct(integration)) > 1, "Multiple integrations"),
+                    else_=integration_description,
+                ),
+                "",
+            )
+        monitored = Rule.entity_id.is_not(None)
+        configured = and_(monitored, Rule.deleting.is_(False))
         counts = [
             func.count().label("total"),
             func.sum(case((configured, 1), else_=0)).label("configured"),
             func.sum(case((Sensor.present.is_(False), 1), else_=0)).label("missing"),
             func.sum(case((Rule.status == "error", 1), else_=0)).label("errors"),
         ]
+        icon_metadata = {
+            "icon": func.nullif(Sensor.details["icon"].as_string(), ""),
+            "device_class": func.nullif(Sensor.details["device_class"].as_string(), ""),
+            "domain": func.substr(Sensor.entity_id, 1, func.instr(Sensor.entity_id, ".") - 1),
+        }
         search_fields = [
             Sensor.name, Sensor.entity_id, Sensor.device, Sensor.integration,
             *(Sensor.details[field].as_string()
@@ -232,7 +254,9 @@ class Service:
             group_rows = session.execute(
                 select(
                     key.label("key"), func.min(title).label("title"),
-                    func.coalesce(func.min(func.nullif(description, "")), "").label("description"),
+                    group_description.label("description"),
+                    *(case((func.count(func.distinct(field)) == 1, func.min(field))).label(name)
+                      for name, field in icon_metadata.items()),
                     *counts,
                 )
                 .select_from(Sensor).outerjoin(Rule).group_by(key)
@@ -250,6 +274,8 @@ class Service:
                 ))))
                 groups = [group for group in groups if group["key"] in matching_keys]
             group_filter = key == query.group_key if query.group_key is not None else false()
+            if query.group_key is None and query.monitored_only:
+                group_filter = monitored
             if selected is not None:
                 selected["integrations"] = list(session.scalars(
                     select(Sensor.integration).where(
@@ -272,7 +298,7 @@ class Service:
                 filters.append(or_(*(func.lower(field).contains(needle, autoescape=True)
                                      for field in search_fields)))
             if query.monitored_only:
-                filters.append(Rule.entity_id.is_not(None))
+                filters.append(monitored)
             if query.availability == "missing":
                 filters.append(Sensor.present.is_(False))
             elif query.availability == "unavailable":
@@ -319,6 +345,18 @@ class Service:
             if rule is None:
                 raise ServiceError("Condition not found", 404)
             rule.deleting, rule.status, rule.error = True, "pending", None
+
+    def clear_local_rule(self, entity_id: str) -> None:
+        with self.lock, Session(self.engine) as session, session.begin():
+            rule = session.get(Rule, entity_id)
+            if rule is None:
+                raise ServiceError("Condition not found", 404)
+            monitor_id = rule.monitor_id
+            session.delete(rule)
+        log.warning(
+            "Cleared local monitor configuration for %s; Kuma monitor %s was not deleted",
+            entity_id, monitor_id if monitor_id is not None else "ID unknown",
+        )
 
     def delete_sensor(self, entity_id: str) -> None:
         with self.lock:

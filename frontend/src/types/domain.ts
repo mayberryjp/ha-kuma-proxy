@@ -69,6 +69,9 @@ export interface SensorGroup {
   key: string;
   title: string;
   description: string;
+  icon: string | null;
+  device_class: string | null;
+  domain: string | null;
   total: number;
   configured: number;
   missing: number;

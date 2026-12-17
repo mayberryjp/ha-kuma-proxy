@@ -28,4 +28,16 @@ describe("HA state choices and labels", () => {
     expect(stateLabel(mode, "active")).toBe("active");
     expect(stateOptions({ ...mode, state: "unavailable" })).toEqual(["active", "idle"]);
   });
+  it("formats timestamp labels while preserving raw option values and availability states", () => {
+    const value = new Date(2026, 0, 2, 3, 4, 5).toISOString();
+    const timestamp = {
+      ...door, entity_id: "sensor.next_dawn", state: value, options: [value],
+      details: { device_class: "timestamp" },
+    };
+    expect(stateLabel(timestamp, value)).toBe("2026-01-02 03:04:05");
+    expect(stateLabel({ ...timestamp, details: {} }, value)).toBe("2026-01-02 03:04:05");
+    expect(stateLabel(timestamp, "unknown")).toBe("unknown");
+    expect(stateLabel(timestamp, "unavailable")).toBe("unavailable");
+    expect(stateOptions(timestamp)).toEqual([value]);
+  });
 });

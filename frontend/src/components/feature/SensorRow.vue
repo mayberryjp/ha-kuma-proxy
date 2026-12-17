@@ -3,6 +3,8 @@ import { computed, ref } from "vue";
 import ConditionEditor from "@/components/feature/ConditionEditor.vue";
 import { useSensorsStore } from "@/stores/sensors";
 import { stateLabel, stateOptions } from "@/services/states";
+import { sensorIcon } from "@/services/icons";
+import { formatTimestamp } from "@/services/dates";
 import type { Condition, Sensor } from "@/types/domain";
 
 const props = defineProps<{
@@ -13,9 +15,19 @@ const props = defineProps<{
 const emit = defineEmits<{ activate: [panel: "condition" | "details" | "delete" | null] }>();
 const store = useSensorsStore();
 const editor = ref<InstanceType<typeof ConditionEditor> | null>(null);
+const clearLocalOpen = ref(false);
 const conditionActivator = computed(() => `#${CSS.escape(`condition-${props.sensor.entity_id}`)}`);
 const deleteActivator = computed(() => `#${CSS.escape(`delete-${props.sensor.entity_id}`)}`);
+const clearLocalActivator = computed(() => `#${CSS.escape(`clear-local-${props.sensor.entity_id}`)}`);
 const statusColor = computed(() => props.sensor.rule?.status === "synced" ? "success" : props.sensor.rule?.status === "error" ? "error" : "warning");
+const healthyCondition = computed(() => {
+  const rule = props.sensor.rule;
+  if (!rule) return "";
+  if (rule.value_check === false) return "Available";
+  const value = rule.kind === "enum" ? stateLabel(props.sensor, rule.value) : rule.value;
+  const unit = rule.kind === "numeric" && props.sensor.unit ? ` ${props.sensor.unit}` : "";
+  return `${rule.operator} ${value}${unit}`;
+});
 async function saveRule(condition: Condition): Promise<void> {
   if (await props.save(props.sensor.entity_id, condition)) {
     editor.value?.reset();
@@ -29,7 +41,7 @@ async function removeRule(): Promise<void> {
   }
 }
 function date(value?: string | null): string {
-  return value ? new Date(value).toLocaleString() : "Not supplied by HA";
+  return value ? formatTimestamp(value) : "Not supplied by HA";
 }
 function toggle(panel: "condition" | "details" | "delete"): void {
   emit("activate", props.panel === panel ? null : panel);
@@ -39,6 +51,12 @@ function updateDialog(panel: "condition" | "delete", open: boolean): void {
 }
 async function deleteEntity(): Promise<void> {
   if (await store.deleteSensor(props.sensor.entity_id, props.sensor.entity_id)) emit("activate", null);
+}
+async function clearLocalRule(): Promise<void> {
+  if (await store.clearLocalRule(props.sensor.entity_id)) {
+    clearLocalOpen.value = false;
+    emit("activate", null);
+  }
 }
 </script>
 
@@ -51,8 +69,13 @@ async function deleteEntity(): Promise<void> {
     <td>
       <div
         class="sensor-identity"
-        :title="sensor.name"
+        :title="showDevice && sensor.device ? `${sensor.device} / ${sensor.name}` : sensor.name"
       >
+        <v-icon
+          :icon="sensorIcon(sensor)"
+          size="18"
+          class="sensor-type-icon"
+        />
         <span
           v-if="showDevice && sensor.device"
           class="muted"
@@ -65,15 +88,33 @@ async function deleteEntity(): Promise<void> {
         {{ sensor.entity_id }}
       </div>
     </td>
+    <td
+      class="last-seen-column"
+      :title="sensor.last_seen ? `Last successful discovery: ${date(sensor.last_seen)}; not the last value change` : 'Never observed in HA states'"
+    >
+      <time
+        v-if="sensor.last_seen"
+        :datetime="sensor.last_seen"
+      >{{ date(sensor.last_seen) }}</time>
+      <span
+        v-else
+        class="muted"
+      >Never observed</span>
+    </td>
     <td>
-      <span
-        class="state-value"
-        :class="!sensor.present || ['unknown', 'unavailable'].includes(sensor.state) ? 'text-warning' : ''"
-      >{{ stateLabel(sensor, sensor.state) }}</span>
-      <span
-        v-if="sensor.unit"
-        class="muted ml-1"
-      >{{ sensor.unit }}</span>
+      <div
+        class="state-reading"
+        :title="[stateLabel(sensor, sensor.state), sensor.unit].filter(Boolean).join(' ')"
+      >
+        <span
+          class="state-value"
+          :class="!sensor.present || ['unknown', 'unavailable'].includes(sensor.state) ? 'text-warning' : ''"
+        >{{ stateLabel(sensor, sensor.state) }}</span>
+        <span
+          v-if="sensor.unit"
+          class="muted ml-1"
+        >{{ sensor.unit }}</span>
+      </div>
       <div
         v-if="!sensor.present"
         class="text-caption text-warning"
@@ -82,27 +123,26 @@ async function deleteEntity(): Promise<void> {
       </div>
     </td>
     <td>
-      <button
+      <v-btn
         :id="`condition-${sensor.entity_id}`"
-        class="condition-link"
+        :class="sensor.rule ? 'condition-link' : ''"
+        :variant="sensor.rule ? 'text' : 'flat'"
+        size="small"
+        color="primary"
+        :title="sensor.rule ? `${healthyCondition} · ${sensor.rule.interval}s` : undefined"
         :disabled="busy || !sensor.present || !!sensor.rule?.deleting"
         :aria-label="`${sensor.rule ? 'Edit' : 'Configure'} ${sensor.name} condition`"
         :aria-expanded="panel === 'condition'"
         aria-haspopup="dialog"
       >
         <template v-if="sensor.rule">
-          <template v-if="sensor.rule.value_check !== false">
-            {{ sensor.rule.operator }} {{ sensor.rule.kind === "enum" ? stateLabel(sensor, sensor.rule.value) : sensor.rule.value }}{{ sensor.rule.kind === "numeric" && sensor.unit ? ` ${sensor.unit}` : "" }}
-          </template>
-          <template v-else>
-            Available
-          </template>
+          {{ healthyCondition }}
           <span class="condition-interval muted"> · {{ sensor.rule.interval }}s</span>
         </template>
         <template v-else>
           {{ store.drafts[sensor.entity_id] ? "Resume draft" : "Configure" }}
         </template>
-      </button>
+      </v-btn>
     </td>
     <td>
       <span
@@ -120,27 +160,15 @@ async function deleteEntity(): Promise<void> {
       <div
         v-if="sensor.rule?.error"
         class="rule-error text-error"
+        :title="sensor.rule.error"
       >
         {{ sensor.rule.error }}
       </div>
     </td>
-    <td
-      class="last-seen-column"
-      :title="sensor.last_seen ? `Last successful discovery: ${date(sensor.last_seen)}; not the last value change` : 'Never observed in HA states'"
-    >
-      <template v-if="sensor.last_seen">
-        <time :datetime="sensor.last_seen">{{ new Date(sensor.last_seen).toLocaleDateString() }}</time>
-        <span class="seen-time muted">{{ new Date(sensor.last_seen).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) }}</span>
-      </template>
-      <span
-        v-else
-        class="muted"
-      >Never observed</span>
-    </td>
     <td class="row-actions">
       <div class="row-action-buttons">
         <v-btn
-          icon="mdi-dots-horizontal"
+          :icon="panel === 'details' ? 'mdi-chevron-up' : 'mdi-chevron-down'"
           size="x-small"
           variant="text"
           :aria-label="`Details for ${sensor.name}`"
@@ -151,6 +179,7 @@ async function deleteEntity(): Promise<void> {
         <v-btn
           :id="`delete-${sensor.entity_id}`"
           icon="mdi-delete-outline"
+          color="error"
           size="x-small"
           variant="text"
           class="delete-action"
@@ -203,7 +232,7 @@ async function deleteEntity(): Promise<void> {
         <v-spacer />
         <v-btn
           size="small"
-          variant="text"
+          variant="outlined"
           :disabled="busy"
           :aria-label="`Close ${sensor.name} editor`"
           @click="emit('activate', null)"
@@ -247,6 +276,7 @@ async function deleteEntity(): Promise<void> {
       <v-card-actions>
         <v-spacer />
         <v-btn
+          variant="outlined"
           :disabled="busy"
           :aria-label="`Cancel deleting ${sensor.name}`"
           @click="emit('activate', null)"
@@ -266,6 +296,64 @@ async function deleteEntity(): Promise<void> {
       </v-card-actions>
     </v-card>
   </v-dialog>
+  <v-dialog
+    v-model="clearLocalOpen"
+    :activator="panel === 'details' && sensor.rule ? clearLocalActivator : undefined"
+    :persistent="busy"
+    max-width="560"
+    :aria-labelledby="`clear-local-title-${sensor.entity_id}`"
+  >
+    <v-card class="sensor-dialog">
+      <v-card-title :id="`clear-local-title-${sensor.entity_id}`">
+        Clear local configuration for {{ sensor.name }}?
+      </v-card-title>
+      <v-card-text>
+        <p class="muted dialog-entity">
+          {{ sensor.entity_id }}
+        </p>
+        <p>This permanently deletes the saved condition, monitor link, and pending or failed sync state from this app's database only. The HA sensor stays.</p>
+        <v-alert
+          type="warning"
+          variant="tonal"
+          density="compact"
+          class="mt-4"
+        >
+          No requests will be sent to Home Assistant or Uptime Kuma. Any existing Kuma monitor is left untouched. Delete it manually in Kuma before reconfiguring to avoid duplicate monitors.
+        </v-alert>
+        <v-alert
+          v-if="store.error"
+          type="error"
+          variant="tonal"
+          density="compact"
+          class="mt-4"
+          role="alert"
+        >
+          {{ store.error }}
+        </v-alert>
+      </v-card-text>
+      <v-card-actions>
+        <v-spacer />
+        <v-btn
+          variant="outlined"
+          :disabled="busy"
+          :aria-label="`Cancel clearing local configuration for ${sensor.name}`"
+          @click="clearLocalOpen = false"
+        >
+          Cancel
+        </v-btn>
+        <v-btn
+          color="error"
+          variant="flat"
+          :loading="busy"
+          :disabled="busy"
+          :aria-label="`Confirm clearing local configuration for ${sensor.name}`"
+          @click="clearLocalRule"
+        >
+          Clear local configuration
+        </v-btn>
+      </v-card-actions>
+    </v-card>
+  </v-dialog>
   <tr
     v-if="panel === 'details'"
     class="sensor-details"
@@ -274,7 +362,7 @@ async function deleteEntity(): Promise<void> {
       <div class="details-heading">
         <strong>{{ sensor.name }}</strong><v-btn
           size="x-small"
-          variant="text"
+          variant="outlined"
           :aria-label="`Close ${sensor.name} details`"
           @click="emit('activate', null)"
         >
@@ -300,6 +388,26 @@ async function deleteEntity(): Promise<void> {
 Authorization: configured server-side (hidden)
 JSONata: {{ sensor.rule.query }}
 Compare result == true · every {{ sensor.rule.interval }} seconds</pre>
+      <div
+        v-if="sensor.rule"
+        class="my-4"
+      >
+        <p class="muted mb-2">
+          Stuck Kuma sync? Recovery override affects this app's database only.
+        </p>
+        <v-btn
+          :id="`clear-local-${sensor.entity_id}`"
+          color="error"
+          variant="outlined"
+          size="small"
+          prepend-icon="mdi-database-remove-outline"
+          :disabled="busy"
+          :aria-label="`Clear local monitor configuration for ${sensor.name}`"
+          aria-haspopup="dialog"
+        >
+          Clear local monitor configuration
+        </v-btn>
+      </div>
       <div class="details-footer">
         <span class="muted">Synced means configuration delivered, not live UP/DOWN.</span>
       </div>

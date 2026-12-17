@@ -21,6 +21,12 @@ export async function removeCondition(entityId: string, query: InventoryQuery): 
   })).data;
 }
 
+export async function clearLocalCondition(entityId: string, query: InventoryQuery): Promise<Dashboard> {
+  return (await api.delete<Dashboard>(`/sensors/${encodeURIComponent(entityId)}/rule/local`, {
+    data: { confirmation: entityId }, params: { ...query, view: "dashboard" },
+  })).data;
+}
+
 export async function deleteSensor(entityId: string, confirmation: string, query: InventoryQuery): Promise<Dashboard> {
   return (await api.delete<Dashboard>(`/sensors/${encodeURIComponent(entityId)}`, {
     data: { confirmation }, params: { ...query, view: "dashboard" },

@@ -1,4 +1,5 @@
 import type { Sensor } from "@/types/domain";
+import { formatTimestamp } from "@/services/dates";
 
 const binaryLabels: Record<string, readonly [string, string]> = {
   battery: ["Normal", "Low"],
@@ -32,6 +33,11 @@ const binaryLabels: Record<string, readonly [string, string]> = {
 };
 
 export function stateLabel(sensor: Sensor, state: string): string {
+  if (state && !["unknown", "unavailable"].includes(state) &&
+      (sensor.details?.device_class === "timestamp" ||
+       /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/i.test(state))) {
+    return formatTimestamp(state);
+  }
   const labels = sensor.entity_id.startsWith("binary_sensor.")
     ? binaryLabels[sensor.details?.device_class ?? ""] : undefined;
   const label = state === "off" ? labels?.[0] : state === "on" ? labels?.[1] : undefined;

@@ -11,6 +11,15 @@ export function dashboardResponse(data: Inventory, request: Request): Dashboard 
     ? sensor.device ?? "No device / registry unavailable" : key(sensor);
   const description = (sensor: Sensor): string =>
     [sensor.details?.manufacturer, sensor.details?.model].filter(Boolean).join(" ");
+  const groupDescription = (items: Sensor[]): string => {
+    if (mode !== "device") return "";
+    const metadata = items.map(description).map(value => value.trim()).filter(Boolean).sort()[0];
+    if (metadata) return metadata;
+    const integrations = [...new Set(items.map(item => item.integration?.trim()).filter(Boolean))];
+    if (integrations.length > 1) return "Multiple integrations";
+    const name = integrations[0];
+    return name ? `${name.charAt(0).toUpperCase()}${name.slice(1)} integration` : "";
+  };
   const matches = (sensor: Sensor, needle: string): boolean => [
     sensor.name, sensor.entity_id, sensor.device, sensor.integration, sensor.details?.manufacturer,
     sensor.details?.model, sensor.details?.device_class, sensor.details?.original_name,
@@ -20,6 +29,17 @@ export function dashboardResponse(data: Inventory, request: Request): Dashboard 
     missing: items.filter(item => !item.present).length,
     errors: items.filter(item => item.rule?.status === "error").length,
   });
+  const iconMetadata = (items: Sensor[]) => {
+    const shared = (values: (string | null | undefined)[]): string | null => {
+      const unique = [...new Set(values.filter((value): value is string => !!value))];
+      return unique.length === 1 ? unique[0]! : null;
+    };
+    return {
+      icon: shared(items.map(item => item.details?.icon)),
+      device_class: shared(items.map(item => item.details?.device_class)),
+      domain: shared(items.map(item => item.entity_id.split(".")[0])),
+    };
+  };
   const grouped = new Map<string, Sensor[]>();
   for (const sensor of data.items) {
     const items = grouped.get(key(sensor)) ?? [];
@@ -31,17 +51,17 @@ export function dashboardResponse(data: Inventory, request: Request): Dashboard 
     title(items[0]!).toLowerCase().includes(groupSearch.toLowerCase()) ||
     items.some(item => matches(item, groupSearch)),
   ).map(([key, items]) => ({
-    key, title: title(items[0]!), description: mode === "device"
-      ? items.map(description).filter(Boolean).sort()[0] ?? "" : "", ...counts(items),
+    key, title: title(items[0]!), description: groupDescription(items), ...counts(items), ...iconMetadata(items),
   }));
   const selected = grouped.get(params.get("group_key") ?? "");
   const selectedGroup = selected ? {
-    key: key(selected[0]!), title: title(selected[0]!), ...counts(selected),
+    key: key(selected[0]!), title: title(selected[0]!), ...counts(selected), ...iconMetadata(selected),
     integrations: [...new Set(selected.flatMap(item => item.integration ? [item.integration] : []))].sort(),
     devices: new Set(selected.flatMap(item => item.details?.device_id ?? item.device ?? [])).size,
-    description: [selected[0]!.details?.manufacturer, selected[0]!.details?.model].filter(Boolean).join(" "),
+    description: groupDescription(selected),
   } : null;
-  const filtered = (selected ?? []).filter(item =>
+  const candidates = selected ?? (!params.has("group_key") && params.get("monitored_only") === "true" ? data.items : []);
+  const filtered = candidates.filter(item =>
     matches(item, params.get("search") ?? "") &&
     (params.get("monitored_only") !== "true" || item.rule) &&
     (params.get("availability") !== "missing" || !item.present) &&

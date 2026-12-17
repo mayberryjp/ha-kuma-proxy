@@ -8,7 +8,7 @@ const props = defineProps<{ sensor: Sensor; busy: boolean }>();
 const store = useSensorsStore();
 const emit = defineEmits<{ save: [condition: Condition]; remove: []; dirty: [value: boolean] }>();
 const kind = ref<Condition["kind"]>("numeric");
-const operator = ref<Operator>("<");
+const operator = ref<Operator>(">");
 const value = ref<string | null>("");
 const interval = ref(60);
 const availabilityCheck = ref(true);
@@ -21,7 +21,7 @@ const removeActivator = computed(() => `#${CSS.escape(`remove-${props.sensor.ent
 function reset(): void {
   delete store.drafts[props.sensor.entity_id];
   kind.value = props.sensor.rule?.kind ?? props.sensor.kind;
-  operator.value = props.sensor.rule?.operator ?? (kind.value === "numeric" ? "<" : "==");
+  operator.value = props.sensor.rule?.operator ?? (kind.value === "numeric" ? ">" : "==");
   value.value = props.sensor.rule?.value ?? (["unknown", "unavailable"].includes(props.sensor.state) ? "" : props.sensor.state);
   interval.value = props.sensor.rule?.interval ?? 60;
   availabilityCheck.value = props.sensor.rule?.availability_check ?? true;
@@ -58,7 +58,7 @@ function changed(): void {
   emit("dirty", true);
 }
 function changeKind(): void {
-  operator.value = kind.value === "numeric" ? "<" : "==";
+  operator.value = kind.value === "numeric" ? ">" : "==";
   changed();
 }
 function selectState(event: Event): void {
@@ -199,7 +199,7 @@ defineExpose({ reset });
         <v-btn
           v-if="dirty"
           size="small"
-          variant="text"
+          variant="outlined"
           :aria-label="`Reset ${sensor.name} condition`"
           @click="reset"
         >
@@ -248,6 +248,7 @@ defineExpose({ reset });
       <v-card-actions>
         <v-spacer />
         <v-btn
+          variant="outlined"
           :disabled="busy"
           @click="confirming = false"
         >

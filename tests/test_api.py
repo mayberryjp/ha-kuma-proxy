@@ -2,6 +2,7 @@ import json
 
 import pytest
 from alembic.config import Config
+from filelock import FileLock
 from sqlalchemy import inspect
 from sqlalchemy.orm import Session
 
@@ -76,6 +77,87 @@ def test_validation_and_json_errors(app):
     assert app.post("/api/sync", params="{", headers={
         "Content-Type": "application/json",
     }, status=400).json["status"] == "error"
+
+
+@pytest.mark.parametrize(("deleting", "uncertain_create"), [
+    (False, False), (True, False), (False, True),
+])
+def test_clear_local_rule_preserves_sensor_and_remote_monitor(
+    app, service, monkeypatch, deleting, uncertain_create,
+):
+    app.put_json("/api/sensors/sensor.battery/rule", {
+        "kind": "numeric", "operator": ">", "value": "20",
+    }, status=202)
+    app.post_json("/api/reconcile", {})
+    app.put_json("/api/sensors/sensor.mode/rule", {
+        "kind": "enum", "operator": "==", "value": "idle",
+    }, status=202)
+    with Session(service.engine) as session, session.begin():
+        rule = session.get(Rule, "sensor.battery")
+        rule.deleting = deleting
+        rule.uncertain_create = uncertain_create
+        rule.status, rule.error = "error", "Kuma sync failed"
+        if uncertain_create:
+            rule.monitor_id = None
+    monitors = dict(service.kuma.items)
+
+    def unexpected_remote_call(*args, **kwargs):
+        pytest.fail("Clearing local configuration must not contact HA or Kuma")
+
+    with monkeypatch.context() as patch:
+        for name in ("states", "grouping", "registry_entity", "delete_entity"):
+            patch.setattr(service.ha, name, unexpected_remote_call)
+        for name in ("call", "monitors", "monitor", "create", "update", "delete"):
+            patch.setattr(service.kuma, name, unexpected_remote_call)
+        result = app.delete_json(
+            "/api/sensors/sensor.battery/rule/local?view=dashboard&monitored_only=true",
+            {"confirmation": "sensor.battery"},
+        ).json
+    assert result["total"] == 3
+    assert result["overview"]["configured"] == result["matched"] == 1
+    assert result["items"][0]["entity_id"] == "sensor.mode"
+    assert service.kuma.items == monitors
+    assert service.kuma.deleted == 0
+    assert service.ha.deleted == []
+    with Session(service.engine) as session:
+        assert session.get(Sensor, "sensor.battery") is not None
+        assert session.get(Rule, "sensor.battery") is None
+        assert session.get(Rule, "sensor.mode") is not None
+    service.sync()
+    with Session(service.engine) as session:
+        assert session.get(Rule, "sensor.battery") is None
+
+
+def test_clear_local_rule_requires_confirmation_and_valid_query(app, service):
+    app.put_json("/api/sensors/sensor.battery/rule", {
+        "kind": "numeric", "operator": ">", "value": "20",
+    }, status=202)
+    path = "/api/sensors/sensor.battery/rule/local"
+    app.delete_json(path, {}, status=422)
+    app.delete_json(path, {"confirmation": "sensor.mode"}, status=422)
+    app.delete_json(
+        path + "?view=dashboard&limit=51", {"confirmation": "sensor.battery"}, status=422,
+    )
+    with Session(service.engine) as session:
+        assert session.get(Rule, "sensor.battery") is not None
+    app.delete_json("/api/sensors/sensor.mode/rule/local", {
+        "confirmation": "sensor.mode",
+    }, status=404)
+    app.delete_json("/api/sensors/sensor.missing/rule/local", {
+        "confirmation": "sensor.missing",
+    }, status=404)
+
+
+def test_clear_local_rule_does_not_race_worker_operations(app, service):
+    app.put_json("/api/sensors/sensor.battery/rule", {
+        "kind": "numeric", "operator": ">", "value": "20",
+    }, status=202)
+    with FileLock(service.lock.lock_file, timeout=0):
+        app.delete_json("/api/sensors/sensor.battery/rule/local", {
+            "confirmation": "sensor.battery",
+        }, status=409)
+    with Session(service.engine) as session:
+        assert session.get(Rule, "sensor.battery") is not None
 
 
 def test_independent_checks_persist_and_reconcile(app, service):

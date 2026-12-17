@@ -64,6 +64,35 @@ it("renders load failure state without claiming an empty success", async () => {
   expect(store.loading).toBe(false);
 });
 
+it("clears local configuration and its draft without contacting remote sync operations", async () => {
+  vi.mocked(service.listSensors).mockResolvedValue(inventory);
+  vi.mocked(service.clearLocalCondition).mockResolvedValue(inventory);
+  const store = useSensorsStore();
+  await store.load(query);
+  const draft = { kind: "numeric", operator: ">", value: "999", interval: 60 } as const;
+  store.drafts["sensor.battery"] = draft;
+  store.drafts["sensor.other"] = draft;
+  expect(await store.clearLocalRule("sensor.battery")).toBe(true);
+  expect(service.clearLocalCondition).toHaveBeenCalledWith("sensor.battery", query);
+  expect(store.drafts["sensor.battery"]).toBeUndefined();
+  expect(store.drafts["sensor.other"]).toEqual(draft);
+  expect(store.inventory).toEqual(inventory);
+  expect(service.reconcileMonitors).not.toHaveBeenCalled();
+  expect(service.syncSensors).not.toHaveBeenCalled();
+  expect(service.deleteSensor).not.toHaveBeenCalled();
+});
+
+it("keeps local drafts and reports failed local recovery so it can be retried", async () => {
+  vi.mocked(service.clearLocalCondition).mockRejectedValue(new Error("Database unavailable"));
+  const store = useSensorsStore();
+  const draft = { kind: "numeric", operator: ">", value: "999", interval: 60 } as const;
+  store.drafts["sensor.battery"] = draft;
+  expect(await store.clearLocalRule("sensor.battery")).toBe(false);
+  expect(store.drafts["sensor.battery"]).toEqual(draft);
+  expect(store.error).toBe("Database unavailable");
+  expect(store.busy).toBe(false);
+});
+
 it("does not overwrite a save with an older inventory request", async () => {
   let finishLoad!: (value: Dashboard) => void;
   vi.mocked(service.listSensors).mockReturnValue(new Promise((resolve) => { finishLoad = resolve; }));

@@ -95,6 +95,64 @@ def test_dashboard_filters_searches_and_counts_on_server(app, large_inventory):
     }).json["matched"] == 0
 
 
+def test_configured_landing_page_is_bounded_and_searches_across_groups(
+    app, large_inventory, monkeypatch,
+):
+    with Session(large_inventory.engine) as session, session.begin():
+        session.get(Rule, "sensor.scale_0000").deleting = True
+    serialized = []
+    serialize = large_inventory._sensor_data
+
+    def record_sensor(sensor, rule):
+        serialized.append(sensor.entity_id)
+        return serialize(sensor, rule)
+
+    monkeypatch.setattr(large_inventory, "_sensor_data", record_sensor)
+    result = app.get("/api/dashboard", params={
+        "monitored_only": "true", "page": 2,
+    }).json
+    assert result["selected_group"] is None
+    assert result["matched"] == 1000
+    assert result["overview"]["configured"] == 999
+    assert result["page"] == 2
+    assert len(result["items"]) == len(serialized) == 50
+    assert result["items"][0]["entity_id"] == "sensor.scale_0100"
+    assert all(item["rule"] for item in result["items"])
+    for group_params in ({}, {"group_key": "device-0"}):
+        removing = app.get("/api/dashboard", params={
+            "monitored_only": "true", "search": "Sensor 0000", **group_params,
+        }).json
+        assert removing["matched"] == 1
+        assert removing["items"][0]["rule"]["deleting"] is True
+    filtered = app.get("/api/dashboard", params={
+        "monitored_only": "true", "search": "CHARGE 01",
+        "availability": "unavailable", "group_search": "Device 19",
+    }).json
+    assert filtered["matched"] == 10
+    assert all(item["state"] == "unavailable" for item in filtered["items"])
+    assert [group["key"] for group in filtered["groups"]] == ["device-19"]
+
+
+def test_configured_landing_page_keeps_pending_changes_until_reconciled(app):
+    query = "?view=dashboard&monitored_only=true"
+    path = "/api/sensors/sensor.battery/rule"
+    assert app.get("/api/dashboard?monitored_only=true").json["items"] == []
+    saved = app.put_json(path + query, {
+        "kind": "numeric", "operator": ">", "value": "30", "interval": 60,
+    }, status=202).json
+    assert saved["matched"] == 1
+    assert saved["items"][0]["entity_id"] == "sensor.battery"
+    assert saved["items"][0]["rule"]["status"] == "pending"
+    removed = app.delete(
+        path + query, headers={"Content-Type": "application/json"}, status=202,
+    ).json
+    assert removed["matched"] == 1
+    assert removed["overview"]["configured"] == 0
+    assert removed["items"][0]["rule"]["deleting"] is True
+    app.post_json("/api/reconcile", {})
+    assert app.get("/api/dashboard?monitored_only=true").json["items"] == []
+
+
 @pytest.mark.parametrize(("group_by", "group_key", "matched", "devices"), [
     ("device", "__unassigned", 1, 0),
     ("integration", "mqtt", 2002, 21),
@@ -136,7 +194,66 @@ def test_device_group_descriptions_use_available_metadata_without_loading_sensor
     with Session(service.engine) as session, session.begin():
         session.get(Sensor, "binary_sensor.door").details = {}
     groups = app.get("/api/dashboard").json["groups"]
-    assert next(group for group in groups if group["key"] == "Hallway")["description"] == ""
+    assert next(group for group in groups if group["key"] == "Hallway")["description"] == "Mqtt integration"
+
+
+@pytest.mark.parametrize(("integrations", "expected"), [
+    (["sun", "sun"], "Sun integration"),
+    (["sun", None], "Sun integration"),
+    (["sun", "mqtt"], "Multiple integrations"),
+    ([None, "   "], ""),
+])
+def test_device_subtitle_falls_back_to_known_integrations(app, service, integrations, expected):
+    with Session(service.engine) as session, session.begin():
+        for entity_id, integration in zip(
+            ("sensor.battery", "binary_sensor.door"), integrations, strict=True,
+        ):
+            sensor = session.get(Sensor, entity_id)
+            sensor.details = {}
+            sensor.integration = integration
+    result = app.get("/api/dashboard").json
+    assert result["items"] == []
+    hallway = next(group for group in result["groups"] if group["key"] == "Hallway")
+    assert hallway["description"] == expected
+    selected = app.get("/api/dashboard", params={"group_key": "Hallway"}).json
+    assert selected["selected_group"]["description"] == expected
+    with Session(service.engine) as session, session.begin():
+        session.get(Sensor, "sensor.battery").details = {"manufacturer": "Acme", "model": "Pack"}
+    result = app.get("/api/dashboard").json
+    hallway = next(group for group in result["groups"] if group["key"] == "Hallway")
+    assert hallway["description"] == "Acme Pack"
+
+
+@pytest.mark.parametrize(("first", "second", "expected"), [
+    ({"icon": "mdi:door", "device_class": "door"},
+     {"icon": "mdi:door", "device_class": "door"},
+     {"icon": "mdi:door", "device_class": "door"}),
+    ({"device_class": "temperature"}, {},
+     {"icon": None, "device_class": "temperature"}),
+    ({"icon": "mdi:battery", "device_class": "battery"},
+     {"icon": "mdi:door", "device_class": "door"},
+     {"icon": None, "device_class": None}),
+    ({"icon": "", "device_class": ""}, {},
+     {"icon": None, "device_class": None}),
+])
+def test_group_icon_metadata_is_shared_and_independent_of_visible_sensors(
+    app, service, first, second, expected,
+):
+    with Session(service.engine) as session, session.begin():
+        session.get(Sensor, "sensor.battery").details = first
+        session.get(Sensor, "binary_sensor.door").details = second
+    result = app.get("/api/dashboard").json
+    assert result["items"] == []
+    hallway = next(group for group in result["groups"] if group["key"] == "Hallway")
+    assert {field: hallway[field] for field in expected} == expected
+    assert hallway["domain"] is None
+    selected = app.get("/api/dashboard", params={
+        "group_key": "Hallway", "search": "no matching sensor",
+    }).json
+    assert selected["items"] == []
+    assert {field: selected["selected_group"][field] for field in expected} == expected
+    domain = app.get("/api/dashboard", params={"group_by": "domain"}).json
+    assert all(group["domain"] == group["key"] for group in domain["groups"])
 
 
 @pytest.mark.parametrize("params", [

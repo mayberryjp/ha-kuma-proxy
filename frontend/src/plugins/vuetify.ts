@@ -8,7 +8,10 @@ export default createVuetify({
   directives,
   icons: { defaultSet: "mdi", aliases, sets: { mdi } },
   defaults: {
-    VBtn: { elevation: 0, style: "text-transform: none; letter-spacing: normal" },
+    VBtn: {
+      color: "primary", variant: "flat", rounded: "lg", elevation: 0,
+      style: "text-transform: uppercase; letter-spacing: 1px; font-weight: 700",
+    },
     VTextField: { variant: "outlined", density: "comfortable" },
     VSelect: { variant: "outlined", density: "comfortable" },
     VCard: { rounded: "lg", elevation: 0 },
@@ -25,7 +28,8 @@ export default createVuetify({
           "surface-variant": "#171e28",
           "background-100": "#161b22",
           "background-200": "#161b22",
-          primary: "#3b82f6",
+          primary: "#4b91d8",
+          "on-primary": "#ffffff",
           secondary: "#9e394f",
           rose: "#9e394f",
           success: "#22c55e",

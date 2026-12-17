@@ -2,9 +2,19 @@ import { once } from "node:events";
 import { createServer } from "node:http";
 import { expect, it } from "vitest";
 import api from "@/services/api";
-import { removeCondition } from "@/services/sensors";
+import { clearLocalCondition, removeCondition } from "@/services/sensors";
 
-it("removes a monitor with a JSON body and content type accepted by the backend", async () => {
+it.each([
+  {
+    description: "queues monitor removal with a JSON body accepted by the backend",
+    operation: removeCondition, suffix: "/rule", expectedBody: {},
+  },
+  {
+    description: "clears only local configuration with explicit entity confirmation",
+    operation: clearLocalCondition, suffix: "/rule/local",
+    expectedBody: { confirmation: "sensor.backup_backup_manager_state" },
+  },
+])("$description", async ({ operation, suffix, expectedBody }) => {
   let method: string | undefined;
   let url: string | undefined;
   let contentType: string | undefined;
@@ -41,17 +51,17 @@ it("removes a monitor with a JSON body and content type accepted by the backend"
     if (!address || typeof address === "string") throw new Error("Missing test server address");
     api.defaults.baseURL = `http://127.0.0.1:${address.port}/api`;
     api.defaults.adapter = "xhr";
-    const result = await removeCondition("sensor.backup_backup_manager_state", {
+    const result = await operation("sensor.backup_backup_manager_state", {
       group_by: "device", group_key: "backup", group_search: "", search: "",
       monitored_only: false, availability: "all", page: 1, limit: 50,
     });
     expect(result).toEqual(dashboard);
     expect(method).toBe("DELETE");
     expect(contentType).toBe("application/json");
-    expect(JSON.parse(body)).toEqual({});
+    expect(JSON.parse(body)).toEqual(expectedBody);
     if (!url) throw new Error("Missing deletion request");
     const requestURL = new URL(url, api.defaults.baseURL);
-    expect(requestURL.pathname).toBe("/api/sensors/sensor.backup_backup_manager_state/rule");
+    expect(requestURL.pathname).toBe(`/api/sensors/sensor.backup_backup_manager_state${suffix}`);
     expect(requestURL.searchParams.get("group_key")).toBe("backup");
     expect(requestURL.searchParams.get("view")).toBe("dashboard");
   } finally {

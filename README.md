@@ -1,4 +1,4 @@
-# HA Sensor Monitor
+# HA+UK SIDECAR
 
 A joint Vue 3 / Vuetify / TypeScript frontend and Bottle / Waitress backend.
 SQLite stores HA sensor inventory, observed enum states, healthy conditions, and
@@ -118,8 +118,15 @@ See [Container operation and backups](#container-operation-and-backups).
 
 ## Features
 
-- A compact single-page interface with Home Assistant cyan accents, Kuma-style
-  green statuses, dark surfaces, and a saved light/dark toggle.
+- A compact single-page interface with rounded blue action buttons, Kuma-style
+  green statuses, and dark surfaces. A teal-and-blue segmented circular mark is shared
+  by the navbar and favicon, beside the compact HA+UK SIDECAR title in matching teal and blue.
+  The header brand links to the inventory root;
+  Requests & Roadmap opens the project's GitHub issues. The last successful inventory
+  sync is shown in local time as `yyyy-mm-dd hh:mm:ss`, inline with the controls on
+  wide screens and in a reserved row below them on mobile so buttons stay aligned.
+  The theme toggle is hidden;
+  previously saved theme preferences are still honored.
 - Discover all currently exposed `sensor` and `binary_sensor` entities.
 - An on-demand configuration popup: add, edit, reset, and confirm monitor removal.
   Outlined, filled fields with dropdown arrows and visible focus rings distinguish
@@ -128,19 +135,34 @@ See [Container operation and backups](#container-operation-and-backups).
   Unsaved drafts survive grouping, filtering, paging, and inventory refresh within
   the current visit; save to persist them to SQLite (reload discards unsaved drafts).
 - A searchable left navigator for devices, integrations, and domains, with one
-  selected group's entity table on the right. Group selections use shareable
+  selected group's entity table on the right. The landing page lists configured
+  sensors across all groups, including pending additions, sync failures, and
+  in-progress removals, with device names, search, filters, and pagination.
+  Removing sensors stay visible until reconciliation or the local recovery override
+  clears their rule. The Configured count excludes in-progress removals.
+  Group selections use shareable
   `/groups/<device|integration|domain>/<group key>` URLs, so refresh and browser
   back/forward restore the selected group. Grouping, searches, filters, counts,
   and pagination run server-side against SQLite. The browser receives compact
   group summaries and at most 50 sensor records, not the entire inventory;
   group navigation scrolls independently.
+  Navigation labels use 16px system-ui text with a 24px line height. Sensor icons
+  use HA's custom Material Design icon when supplied, otherwise the device class
+  (battery, temperature, door, motion, and others) in entity rows. The left navigator
+  has no type icons or reserved icon column; labels and subtitles align to its left padding.
 - Integration and device context appears above the selected table; sensor identity, condition,
   state, configuration status, and last seen remain in each row. Expand details for
   device class, manufacturer/model, original name, category, timestamps, known enum states, and
   the exact configured HA request and Kuma JSONata query. Metadata is refreshed on
   discovery; missing registry fields are labeled, not inferred.
+  Displayed timestamps, including timestamp sensor states, use local time in
+  `yyyy-mm-dd hh:mm:ss` format. Last seen appears directly after Sensor.
+  Table values do not wrap or spill into adjacent columns; long values, conditions,
+  and sync errors are ellipsized with their full text on hover. Narrow screens
+  scroll the table horizontally to keep timestamp and status columns readable.
 - Group by device, integration, or entity domain; search and filter configured sensors.
 - Numeric healthy conditions: `>`, `>=`, `<`, `<=`, `==`, `!=`.
+  New numeric conditions default to Above (`>`); saved rules and drafts retain their comparison.
 - Enum healthy conditions: exact, case-sensitive `==` / `!=`, including custom states.
 - State choices include HA-declared/observed states and inferred binary `off` / `on`.
   Binary device classes provide labels such as `off (Closed)` / `on (Open)`;
@@ -335,16 +357,27 @@ app/worker, verify this in Kuma (and check the sidecar cache is fresh), then cle
 operation may still be in flight. This deliberately favors no duplicate monitors
 over unsafe automatic retries.
 
+For a stuck create, update, or removal, expand the sensor's details and choose
+**Clear local monitor configuration**. After confirmation this immediately deletes
+only the local rule, saved monitor link, and pending/error sync state, under the same
+operation lock used by the worker. It does not contact HA or Kuma or delete the sensor.
+Any existing Kuma monitor becomes unmanaged: inspect and delete it manually in Kuma
+before configuring the sensor again, otherwise a duplicate may be created. This
+override also works for pending removals and uncertain creates; use it only when
+you intentionally want to abandon the existing local configuration.
+
 ## API
 
 - `GET /health`, `GET /ready`
 - `GET /api/dashboard` returns group summaries, overall counts, sync metadata,
-  and at most 50 sensors from the selected group. With no group selected it
-  returns no sensor records. Query parameters: `group_by` (`device`, `integration`,
+  and at most 50 sensors from the selected group. With no group selected,
+  `monitored_only=true` lists sensors with a saved rule across all groups, including
+  pending additions and removals; otherwise no sensor records are returned.
+  Query parameters: `group_by` (`device`, `integration`,
   or `domain`), `group_key`, `group_search`, `search`, `monitored_only` (Boolean),
   `availability` (`all`, `missing`, or `unavailable`), `page` (1-based), and
   `limit` (1-50, default 50). `total` is the overall inventory count; `matched`
-  is the selected group's filtered count. The response includes the clamped
+  is the filtered count for the selected group or configured landing page. The response includes the clamped
   `page`, `limit`, `groups`, `selected_group`, and `overview` counts.
 - `GET /api/sensors` returns all sensors, conditions, sync metadata; `limit`/`offset` opt-in.
   This legacy/export endpoint is not used by the dashboard.
@@ -354,6 +387,9 @@ over unsafe automatic retries.
   Optional `availability_check` and `value_check` Boolean fields default to true;
   at least one must be true. `value` can be omitted when `value_check` is false.
 - `DELETE /api/sensors/<entity_id>/rule` queues removal.
+- `DELETE /api/sensors/<entity_id>/rule/local` immediately clears only the local
+  monitor configuration, with JSON body `{"confirmation":"<exact entity_id>"}`.
+  Returns HTTP 200 without contacting HA or Kuma; existing remote monitors remain.
 - `DELETE /api/sensors/<entity_id>` deletes the HA registry entity and its owned Kuma
   monitor, with JSON body `{"confirmation":"<exact entity_id>"}`.
 - `POST /api/reconcile` applies desired state to Kuma.
@@ -383,9 +419,14 @@ Choose Device, Integration, or Domain in the left navigator, search groups, and
 select an item to open its entity table on the right. Each navigation item shows
 `configured / total` on the same line as its name (for example, `0 / 4`).
 Device items show the HA-reported manufacturer and model in small text underneath
-the name when available.
+the name when available. Without that metadata, the subtitle uses the integration
+name (for example, `Sun integration`), or `Multiple integrations` for mixed groups.
+It remains hidden only when neither device metadata nor an integration is known.
 A warning icon identifies groups with missing entities; its tooltip gives the count.
-The selected group's header shows manufacturer/model and integration context.
+The selected group's header shows its name and device or integration context,
+without repeating the navigator's configured count or adding integration badges.
+The entity list shows a result count only for pagination or a filtered subset,
+not when displaying the complete group on one page.
 Search and availability/configured-only filters on the right affect only that
 group's table; they do not hide or change the selected navigation item.
 The table contains sensor identity, state, healthy condition, Kuma configuration,
@@ -400,8 +441,9 @@ in the page, without an enclosing card, inset bottom padding, or rounded clippin
 **Filters** reveals configured-only/availability filters and the Kuma retry action.
 Missing does not prove an entity is unused; review its state/context before deleting.
 
-The row's three-dot **Details** action reveals HA/device metadata, known states,
-and request/query. The adjacent trash icon opens a **Cancel / Delete** confirmation
+The row's chevron expands **Details**, showing HA/device metadata, known states,
+request/query, and the explicit local recovery override described above.
+The adjacent trash icon opens a **Cancel / Delete** confirmation
 dialog, showing the sensor name and entity ID; no typing is required. Confirming
 deletes that entity from HA's entity registry and removes its app-owned Kuma monitor.
 The frontend sends the displayed entity ID as the API confirmation value automatically.

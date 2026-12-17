@@ -77,6 +77,11 @@ export const useSensorsStore = defineStore("sensors", () => {
     mutate(query => sensors.saveCondition(entity, condition, query));
   const remove = (entity: string): Promise<boolean> =>
     mutate(query => sensors.removeCondition(entity, query));
+  async function clearLocalRule(entity: string): Promise<boolean> {
+    const cleared = await mutate(query => sensors.clearLocalCondition(entity, query));
+    if (cleared) delete drafts.value[entity];
+    return cleared;
+  }
   async function deleteSensor(entity: string, confirmation: string): Promise<boolean> {
     const removed = await mutate(query => sensors.deleteSensor(entity, confirmation, query));
     if (removed) {
@@ -102,5 +107,5 @@ export const useSensorsStore = defineStore("sensors", () => {
     return removed;
   }
 
-  return { inventory, loadedQuery, loading, busy, error, drafts, load, sync, reconcile, save, remove, deleteSensor };
+  return { inventory, loadedQuery, loading, busy, error, drafts, load, sync, reconcile, save, remove, clearLocalRule, deleteSensor };
 });

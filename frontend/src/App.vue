@@ -3,25 +3,23 @@ import { computed } from "vue";
 import { storeToRefs } from "pinia";
 import { useDisplay, useTheme } from "vuetify";
 import { useSensorsStore } from "@/stores/sensors";
+import { formatTimestamp } from "@/services/dates";
 
 const theme = useTheme();
 const { smAndDown } = useDisplay();
 const store = useSensorsStore();
 const { inventory, busy } = storeToRefs(store);
-const dark = computed(() => theme.global.current.value.dark);
+function syncSensors(): void {
+  void store.sync();
+}
+const syncedAt = computed(() => {
+  if (!inventory.value?.sync.last_success) return "";
+  return formatTimestamp(inventory.value.sync.last_success);
+});
 try {
   if (localStorage.getItem("sensor-theme") === "sensorLight") theme.change("sensorLight");
 } catch (error) {
   console.warn("Could not read the saved theme preference", error);
-}
-function toggleTheme(): void {
-  const name = dark.value ? "sensorLight" : "sensorDark";
-  theme.change(name);
-  try {
-    localStorage.setItem("sensor-theme", name);
-  } catch (error) {
-    console.warn("Theme changed for this visit; could not save preference", error);
-  }
 }
 </script>
 
@@ -30,48 +28,58 @@ function toggleTheme(): void {
     <v-app-bar
       color="header"
       flat
-      height="64"
+      :height="smAndDown ? 120 : 64"
       class="app-header"
     >
-      <div class="app-brand">
-        <v-icon
-          icon="mdi-home-assistant"
-          size="48"
-          color="brand"
-        />
-        <span>Sensor Bridge</span>
+      <div class="app-navigation">
+        <router-link
+          to="/"
+          class="app-brand"
+          aria-label="HA+UK SIDECAR"
+        >
+          <img
+            :src="'/favicon.svg'"
+            alt=""
+            width="36"
+            height="36"
+            class="brand-logo"
+          />
+          <span class="brand-title">
+            HA+UK <span class="brand-suffix">SIDECAR</span>
+          </span>
+        </router-link>
+        <nav
+          class="header-actions"
+          aria-label="Main navigation"
+        >
+          <v-btn
+            href="https://github.com/mayberryjp/ha-kuma-proxy/issues"
+            target="_blank"
+            rel="noopener noreferrer"
+            prepend-icon="mdi-github"
+            class="nav-btn"
+            variant="text"
+            color="on-header"
+          >
+            Requests &amp; Roadmap
+          </v-btn>
+          <time
+            v-if="inventory?.sync.last_success"
+            class="sync-time muted"
+            :datetime="inventory.sync.last_success"
+          >Synced {{ syncedAt }}</time>
+          <v-btn
+            prepend-icon="mdi-sync"
+            variant="flat"
+            color="primary"
+            class="sync-button"
+            :loading="busy"
+            @click="syncSensors"
+          >
+            Sync sensors
+          </v-btn>
+        </nav>
       </div>
-      <v-spacer />
-      <span
-        v-if="inventory?.sync.last_success && !smAndDown"
-        class="sync-time muted mr-4"
-        :title="new Date(inventory.sync.last_success).toLocaleString()"
-      >Synced {{ new Date(inventory.sync.last_success).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) }}</span>
-      <v-btn
-        v-if="smAndDown"
-        icon="mdi-sync"
-        aria-label="Sync sensors"
-        :loading="busy"
-        :color="dark ? 'primary' : undefined"
-        @click="store.sync()"
-      />
-      <v-btn
-        v-else
-        prepend-icon="mdi-sync"
-        class="nav-btn mr-3"
-        variant="text"
-        :color="dark ? 'primary' : undefined"
-        :loading="busy"
-        @click="store.sync()"
-      >
-        Sync sensors
-      </v-btn>
-      <v-btn
-        :icon="dark ? 'mdi-white-balance-sunny' : 'mdi-weather-night'"
-        :aria-label="dark ? 'Switch to light theme' : 'Switch to dark theme'"
-        class="mr-3"
-        @click="toggleTheme"
-      />
     </v-app-bar>
     <v-main>
       <router-view />

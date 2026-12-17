@@ -8,7 +8,7 @@ from ha_kuma_proxy.domain.conditions import Condition
 from ha_kuma_proxy.domain.service import InventoryQuery, Service
 
 
-class DeleteSensorRequest(BaseModel):
+class EntityConfirmationRequest(BaseModel):
     confirmation: str
 
 
@@ -78,11 +78,21 @@ def register_sensor_routes(
         response.status = 202
         return result(query)
 
+    @app.delete("/api/sensors/<entity_id>/rule/local")
+    @endpoint
+    def clear_local_rule(entity_id: str) -> dict[str, Any]:
+        query = mutation_query()
+        body = EntityConfirmationRequest.model_validate(request.json)
+        if body.confirmation != entity_id:
+            raise HTTPError(422, "Confirmation must match the exact HA entity ID")
+        service.clear_local_rule(entity_id)
+        return result(query)
+
     @app.delete("/api/sensors/<entity_id>")
     @endpoint
     def delete_sensor(entity_id: str) -> dict[str, Any]:
         query = mutation_query()
-        body = DeleteSensorRequest.model_validate(request.json)
+        body = EntityConfirmationRequest.model_validate(request.json)
         if body.confirmation != entity_id:
             raise HTTPError(422, "Confirm deletion by entering the exact HA entity ID")
         service.delete_sensor(entity_id)
