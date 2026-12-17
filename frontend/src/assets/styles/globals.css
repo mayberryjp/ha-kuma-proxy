@@ -11,7 +11,7 @@ body { margin: 0; }
 .app-navigation { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 8px 24px; }
 .app-brand { display: flex; align-items: center; gap: 10px; min-width: 0; font-family: system-ui, Avenir, Helvetica, Arial, sans-serif; font-size: 26px; font-weight: 700; letter-spacing: 0.05em; line-height: 1.3; color: rgb(var(--v-theme-heading)); text-decoration: none; }
 .brand-logo { width: 36px; height: 36px; flex-shrink: 0; }
-.brand-title { min-width: 0; color: rgb(var(--v-theme-brand)); }
+.brand-title { min-width: 0; white-space: nowrap; color: rgb(var(--v-theme-brand)); }
 .brand-suffix { color: rgb(var(--v-theme-primary)); }
 .header-actions { display: flex; align-items: center; gap: 20px; flex-shrink: 0; }
 .nav-btn { font-size: 15px; font-weight: 400 !important; letter-spacing: normal !important; text-transform: none !important; }
@@ -145,7 +145,7 @@ body { margin: 0; }
   .page-heading { gap: 12px; }
   .page-heading h1 { font-size: 1.15rem !important; }
   .app-navigation { padding: 8px 12px; }
-  .app-brand { letter-spacing: 0.04em; }
+  .app-brand { letter-spacing: normal; gap: 8px; }
   .header-actions { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: 36px 16px; gap: 6px 8px; }
   .header-actions .v-btn { padding-inline: 10px; font-size: 12px; }
   .header-actions .nav-btn { grid-column: 1; grid-row: 1; justify-self: start; font-size: 13px; min-width: 0; max-width: 100%; }
