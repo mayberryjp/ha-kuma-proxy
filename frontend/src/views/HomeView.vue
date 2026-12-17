@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { storeToRefs } from "pinia";
 import { useRoute, useRouter } from "vue-router";
+import { useDisplay } from "vuetify";
 import SensorRow from "@/components/feature/SensorRow.vue";
 import { useSensorsStore } from "@/stores/sensors";
 import type { InventoryQuery } from "@/types/domain";
@@ -9,6 +10,9 @@ import type { InventoryQuery } from "@/types/domain";
 const store = useSensorsStore();
 const route = useRoute();
 const router = useRouter();
+const { smAndDown } = useDisplay();
+const groupsExpanded = ref(false);
+const configuredExpanded = ref(false);
 const { inventory, loadedQuery, loading, busy, error } = storeToRefs(store);
 const groupSearch = ref<string | null>("");
 const search = ref<string | null>("");
@@ -162,9 +166,31 @@ onUnmounted(() => {
           class="group-navigation"
         >
           <div class="group-navigation-heading">
-            <h2>{{ groupLabel }}: <span class="text-warning">({{ groups.length }})</span></h2>
+            <h2>
+              <button
+                v-if="smAndDown"
+                type="button"
+                class="mobile-section-toggle"
+                :aria-expanded="groupsExpanded"
+                aria-controls="group-navigation-controls sensor-group-list"
+                @click="groupsExpanded = !groupsExpanded"
+              >
+                {{ groupLabel }}: <span class="text-warning">({{ groups.length }})</span>
+                <v-icon
+                  :icon="groupsExpanded ? 'mdi-chevron-up' : 'mdi-chevron-down'"
+                  size="20"
+                />
+              </button>
+              <template v-else>
+                {{ groupLabel }}: <span class="text-warning">({{ groups.length }})</span>
+              </template>
+            </h2>
           </div>
-          <div class="group-navigation-controls">
+          <div
+            v-show="!smAndDown || groupsExpanded"
+            id="group-navigation-controls"
+            class="group-navigation-controls"
+          >
             <v-select
               v-model="groupBy"
               label="Group by"
@@ -185,6 +211,8 @@ onUnmounted(() => {
             />
           </div>
           <nav
+            v-show="!smAndDown || groupsExpanded"
+            id="sensor-group-list"
             class="group-list"
             aria-label="Sensor groups"
           >
@@ -252,7 +280,7 @@ onUnmounted(() => {
             <h1 class="page-title">
               Sensor monitors
             </h1>
-            <v-row class="quickstats-background ma-0 rounded-lg mb-4">
+            <v-row class="quickstats-background d-none d-md-flex ma-0 rounded-lg mb-4">
               <v-col
                 v-for="stat in overviewStats"
                 :key="stat.description"
@@ -284,7 +312,7 @@ onUnmounted(() => {
             >
               <h2>Select {{ groupBy === "integration" ? "an integration" : groupBy === "domain" ? "a domain" : "a device" }}</h2>
               <p class="muted mt-2">
-                Choose a group on the left to view its entities.
+                {{ smAndDown ? `Expand ${groupLabel.toLowerCase()} and choose a group to view its entities.` : "Choose a group on the left to view its entities." }}
               </p>
             </div>
           </div>
@@ -318,9 +346,28 @@ onUnmounted(() => {
             </v-card>
             <section class="entity-list">
               <h3 class="entity-section-heading mb-2">
-                {{ selectedGroup ? "Entities" : "Configured sensors" }}
+                <button
+                  v-if="smAndDown && !selectedGroup"
+                  type="button"
+                  class="mobile-section-toggle"
+                  :aria-expanded="configuredExpanded"
+                  aria-controls="entity-list-content"
+                  @click="configuredExpanded = !configuredExpanded"
+                >
+                  Configured sensors
+                  <v-icon
+                    :icon="configuredExpanded ? 'mdi-chevron-up' : 'mdi-chevron-down'"
+                    size="20"
+                  />
+                </button>
+                <template v-else>
+                  {{ selectedGroup ? "Entities" : "Configured sensors" }}
+                </template>
               </h3>
-              <div>
+              <div
+                v-show="!smAndDown || selectedGroup !== null || configuredExpanded"
+                id="entity-list-content"
+              >
                 <div class="entity-toolbar">
                   <v-text-field
                     v-model="search"

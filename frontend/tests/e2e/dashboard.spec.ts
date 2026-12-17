@@ -43,18 +43,45 @@ test.describe("dashboard header and action styling", () => {
     await expect(page.locator(".group-navigation-heading")).toHaveText("Devices: (1)");
     await expect(sync).toHaveCSS("background-color", "rgb(75, 145, 216)");
     await expect(sync).toHaveCSS("border-radius", "8px");
-    for (const width of [1920, 1440, 1280, 1024, 960, 768, 600, 390, 320]) {
+    const setup = page.getByRole("button", { name: "Open setup menu", exact: true });
+    for (const width of [1920, 1440, 1280, 1024, 960, 959, 768, 600, 390, 320]) {
       await page.setViewportSize({ width, height: 900 });
       await expect(brand).toBeVisible();
-      await expect(brand).toHaveCSS("font-size", "26px");
+      if (width < 960) {
+        await expect(page.locator(".quickstats-background")).toBeHidden();
+        await expect(roadmap).toBeHidden();
+        await expect(sync).toBeHidden();
+        await expect(page.locator(".sync-time")).toBeHidden();
+        await expect(setup).toHaveAttribute("aria-expanded", "false");
+        await setup.click();
+        await expect(setup).toHaveAttribute("aria-expanded", "true");
+      } else {
+        await expect(brand).toHaveCSS("font-size", "26px");
+        await expect(page.locator(".quickstats-background")).toBeVisible();
+        await expect(setup).toHaveCount(0);
+      }
       await expect(roadmap).toBeVisible();
       await expect(sync).toBeVisible();
       await expect(page.locator(".sync-time")).toHaveText("Synced 2026-01-03 03:04:05");
-      await expect.poll(async () => page.locator(".header-actions").evaluate(element => {
-        const link = element.querySelector(".nav-btn")!.getBoundingClientRect();
-        const button = element.querySelector(".sync-button")!.getBoundingClientRect();
-        return Math.abs(link.top + link.height / 2 - button.top - button.height / 2);
-      }), { message: `Navbar buttons align at ${width}px` }).toBeLessThan(1);
+      if (width < 960) {
+        const menu = page.getByRole("navigation", { name: "Setup", exact: true });
+        await expect(menu).toBeVisible();
+        await expect(sync).toHaveClass(/v-list-item/);
+        await expect(sync).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+        const bounds = await menu.boundingBox();
+        expect(bounds!.x).toBeGreaterThanOrEqual(0);
+        expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(width);
+        await page.keyboard.press("Escape");
+        await expect(menu).toBeHidden();
+        await expect(setup).toBeFocused();
+      } else {
+        await expect.poll(async () => page.locator(".header-actions").evaluate(element => {
+          const link = element.querySelector(".nav-btn")!.getBoundingClientRect();
+          const button = element.querySelector(".sync-button")!.getBoundingClientRect();
+          return Math.abs(link.top + link.height / 2 - button.top - button.height / 2);
+        }), { message: `Navbar buttons align at ${width}px` }).toBeLessThan(1);
+      }
+      await expect(page.locator(".v-toolbar__content")).toHaveCSS("height", "64px");
       await expect.poll(async () => page.locator(".app-navigation").evaluate(element => {
         const header = element.closest(".v-toolbar__content")!.getBoundingClientRect();
         return [...element.querySelectorAll("a, button, time, .brand-logo, .brand-title")].flatMap(child => {
@@ -67,13 +94,15 @@ test.describe("dashboard header and action styling", () => {
     }
     data.sync.last_success = null;
     await page.reload();
+    await setup.click();
     await expect(page.locator(".sync-time")).toHaveCount(0);
-    const positionBeforeSync = await sync.boundingBox();
     await sync.click();
     await expect(page.locator(".sync-time")).toHaveText("Synced 2026-01-04 04:06:07");
-    const positionAfterSync = await sync.boundingBox();
-    expect(Math.abs(positionBeforeSync!.y - positionAfterSync!.y)).toBeLessThan(1);
+    await expect(page.getByRole("navigation", { name: "Setup", exact: true })).toBeVisible();
+    await expect(page.locator(".v-toolbar__content")).toHaveCSS("height", "64px");
     expect(syncs).toBe(1);
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Devices: (1)", exact: true }).click();
     await page.getByRole("button", { name: "Select Hallway", exact: true }).click();
     const configure = page.getByRole("button", { name: "Configure Battery condition", exact: true });
     await expect(configure).toHaveCSS("background-color", "rgb(75, 145, 216)");
@@ -84,6 +113,58 @@ test.describe("dashboard header and action styling", () => {
     await expect(page).toHaveURL("/");
     await expect(page.getByRole("heading", { name: "Select a device", exact: true })).toBeVisible();
   });
+});
+
+test("mobile inventory sections start collapsed and expand independently without losing filters", async ({ page }) => {
+  const data: Inventory = {
+    status: "ok", total: 1,
+    sync: { last_success: null, error: null, grouping_warning: null, interval_seconds: 300 },
+    items: [{
+      entity_id: "sensor.battery", name: "Battery", state: "85", unit: "%", kind: "numeric",
+      options: [], device: "Hallway", integration: "mqtt", present: true, last_seen: "",
+      rule: { kind: "numeric", operator: ">=", value: "20", interval: 60, monitor_id: 1,
+        status: "synced", error: null, deleting: false, uncertain_create: false, query: "state",
+        url: "http://ha/api/states/sensor.battery" },
+    }],
+  };
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.route("**/api/**", route => route.fulfill({ json: dashboardResponse(data, route.request()) }));
+  await page.goto("/");
+  const devices = page.getByRole("button", { name: "Devices: (1)", exact: true });
+  const configured = page.getByRole("button", { name: "Configured sensors", exact: true });
+  const groupSearch = page.getByLabel("Search groups", { exact: true });
+  const entitySearch = page.getByLabel("Search entities", { exact: true });
+  const table = page.getByRole("table", { name: "Configured sensors", exact: true });
+  await expect(devices).toHaveAttribute("aria-expanded", "false");
+  await expect(configured).toHaveAttribute("aria-expanded", "false");
+  await expect(groupSearch).toBeHidden();
+  await expect(table).toBeHidden();
+  await devices.focus();
+  await page.keyboard.press("Enter");
+  await expect(groupSearch).toBeVisible();
+  await expect(table).toBeHidden();
+  await configured.click();
+  await expect(table).toBeVisible();
+  await entitySearch.fill("Battery");
+  await configured.click();
+  await expect(table).toBeHidden();
+  await configured.click();
+  await expect(entitySearch).toHaveValue("Battery");
+  await devices.click();
+  await expect(groupSearch).toBeHidden();
+  await expect(table).toBeVisible();
+  await configured.click();
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await expect(groupSearch).toBeVisible();
+  await expect(table).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(table).toBeHidden();
+  await devices.click();
+  await page.getByRole("button", { name: "Select Hallway", exact: true }).click();
+  await expect(page.getByRole("table", { name: "Entities for Hallway", exact: true })).toBeVisible();
+  await page.reload();
+  await expect(devices).toHaveAttribute("aria-expanded", "false");
+  await expect(page.getByRole("table", { name: "Entities for Hallway", exact: true })).toBeVisible();
 });
 
 test("landing page lists configured, pending and removing sensors across groups with search and pagination", async ({ page }) => {
@@ -876,6 +957,7 @@ for (const fromHome of [false, true]) {
     await page.goto("/");
     if (!fromHome) await page.getByRole("button", { name: "Select Hallway", exact: true }).click();
     if (fromHome) {
+      await page.getByRole("button", { name: "Configured sensors", exact: true }).click();
       await expect(page.locator(".monitor-status")).toHaveText("Removing");
       await expect(page.locator(".quickstats-background .stat-value")).toHaveText(["2", "0", "0", "1"]);
       await expect(page.locator(".entity-results")).toHaveCount(0);
@@ -912,6 +994,7 @@ for (const fromHome of [false, true]) {
     expect(clears).toBe(2);
     if (fromHome) {
       await expect(page.getByRole("heading", { name: "Select a device", exact: true })).toBeVisible();
+      await page.getByRole("button", { name: "Devices: (1)", exact: true }).click();
       await page.getByRole("button", { name: "Select Hallway", exact: true }).click();
     }
     await expect(page.locator(".sensor-row")).toHaveCount(2);

@@ -124,7 +124,11 @@ See [Container operation and backups](#container-operation-and-backups).
   The header brand links to the inventory root;
   Requests & Roadmap opens the project's GitHub issues. The last successful inventory
   sync is shown in local time as `yyyy-mm-dd hh:mm:ss`, inline with the controls on
-  wide screens and in a reserved row below them on mobile so buttons stay aligned.
+  wide screens. On mobile, a hamburger setup menu contains Requests & Roadmap
+  and Sync sensors as plain menu items, plus the last sync time; the overview KPI row is hidden to leave
+  more room for the inventory.
+  Devices (or integrations/domains) and Configured sensors start collapsed on mobile;
+  tap their headings to expand them. A selected group's entities remain visible.
   The theme toggle is hidden;
   previously saved theme preferences are still honored.
 - Discover all currently exposed `sensor` and `binary_sensor` entities.

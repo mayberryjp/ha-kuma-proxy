@@ -28,7 +28,7 @@ try {
     <v-app-bar
       color="header"
       flat
-      :height="smAndDown ? 120 : 64"
+      :height="64"
       class="app-header"
     >
       <div class="app-navigation">
@@ -49,6 +49,7 @@ try {
           </span>
         </router-link>
         <nav
+          v-if="!smAndDown"
           class="header-actions"
           aria-label="Main navigation"
         >
@@ -79,6 +80,70 @@ try {
             Sync sensors
           </v-btn>
         </nav>
+        <v-menu
+          v-else
+          location="bottom end"
+          :close-on-content-click="false"
+        >
+          <template #activator="{ props }">
+            <v-btn
+              v-bind="props"
+              icon="mdi-menu"
+              variant="text"
+              color="on-header"
+              aria-label="Open setup menu"
+            />
+          </template>
+          <v-card
+            width="280"
+            max-width="calc(100vw - 24px)"
+            color="header"
+          >
+            <v-list
+              tag="nav"
+              role="navigation"
+              class="mobile-header-actions"
+              aria-label="Setup"
+              bg-color="header"
+              color="on-header"
+            >
+              <v-list-item
+                href="https://github.com/mayberryjp/ha-kuma-proxy/issues"
+                target="_blank"
+                rel="noopener noreferrer"
+                prepend-icon="mdi-github"
+                title="Requests &amp; Roadmap"
+              />
+              <v-list-item
+                tag="button"
+                role="button"
+                type="button"
+                prepend-icon="mdi-sync"
+                title="Sync sensors"
+                :disabled="busy"
+                :aria-busy="busy"
+                @click="syncSensors"
+              >
+                <template
+                  v-if="busy"
+                  #append
+                >
+                  <v-progress-circular
+                    indeterminate
+                    size="18"
+                    width="2"
+                    aria-label="Syncing sensors"
+                  />
+                </template>
+              </v-list-item>
+              <time
+                v-if="inventory?.sync.last_success"
+                class="sync-time muted"
+                :datetime="inventory.sync.last_success"
+              >Synced {{ syncedAt }}</time>
+            </v-list>
+          </v-card>
+        </v-menu>
       </div>
     </v-app-bar>
     <v-main>
