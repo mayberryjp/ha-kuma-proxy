@@ -131,7 +131,7 @@ async function clearLocalRule(): Promise<void> {
         size="small"
         color="primary"
         :title="sensor.rule ? `${healthyCondition} · ${sensor.rule.interval}s` : undefined"
-        :disabled="busy || !sensor.present || !!sensor.rule?.deleting"
+        :disabled="busy || (!sensor.present && !sensor.rule) || !!sensor.rule?.deleting"
         :aria-label="`${sensor.rule ? 'Edit' : 'Configure'} ${sensor.name} condition`"
         :aria-expanded="panel === 'condition'"
         aria-haspopup="dialog"

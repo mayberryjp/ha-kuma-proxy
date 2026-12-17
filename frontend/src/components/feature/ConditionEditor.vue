@@ -17,6 +17,7 @@ const customState = ref(false);
 const options = computed(() => stateOptions(props.sensor));
 const dirty = ref(false);
 const confirming = ref(false);
+const editingDisabled = computed(() => props.busy || !props.sensor.present || !!props.sensor.rule?.deleting);
 const removeActivator = computed(() => `#${CSS.escape(`remove-${props.sensor.entity_id}`)}`);
 function reset(): void {
   delete store.drafts[props.sensor.entity_id];
@@ -73,7 +74,7 @@ const valid = computed(() => (availabilityCheck.value || valueCheck.value) &&
     : value.value.trim().length > 0 && Number.isFinite(Number(value.value)) && Math.abs(Number(value.value)) <= 1e100))) &&
   Number.isInteger(Number(interval.value)) && Number(interval.value) >= 20 && Number(interval.value) <= 86400);
 function save(): void {
-  if (valid.value) {
+  if (valid.value && !editingDisabled.value) {
     emit("save", {
       kind: kind.value, operator: operator.value, value: valueCheck.value ? value.value ?? "" : "",
       interval: Number(interval.value), availability_check: availabilityCheck.value, value_check: valueCheck.value,
@@ -89,7 +90,14 @@ defineExpose({ reset });
     :aria-label="`Condition for ${sensor.name}`"
     @submit.prevent="save"
   >
-    <fieldset :disabled="busy || !sensor.present || !!sensor.rule?.deleting">
+    <p
+      v-if="!sensor.present"
+      class="check-help muted mb-4"
+    >
+      This sensor is missing from Home Assistant. You can remove its monitor,
+      but cannot change its condition until it returns.
+    </p>
+    <fieldset :disabled="editingDisabled">
       <label class="check-toggle">
         <input
           v-model="availabilityCheck"
@@ -184,38 +192,40 @@ defineExpose({ reset });
           @input="changed"
         />
       </label>
-      <div class="condition-actions">
-        <v-btn
-          type="submit"
-          size="small"
-          color="primary"
-          variant="flat"
-          :loading="busy"
-          :disabled="!valid || (!!sensor.rule && !dirty)"
-          :aria-label="`Save ${sensor.name} condition`"
-        >
-          {{ busy ? "Saving" : sensor.rule ? "Save" : "Add monitor" }}
-        </v-btn>
-        <v-btn
-          v-if="dirty"
-          size="small"
-          variant="outlined"
-          :aria-label="`Reset ${sensor.name} condition`"
-          @click="reset"
-        >
-          Reset
-        </v-btn>
-        <v-btn
-          v-if="sensor.rule"
-          :id="`remove-${sensor.entity_id}`"
-          icon="mdi-delete-outline"
-          size="x-small"
-          color="error"
-          variant="text"
-          :aria-label="`Remove ${sensor.name} condition`"
-        />
-      </div>
     </fieldset>
+    <div class="condition-actions">
+      <v-btn
+        type="submit"
+        size="small"
+        color="primary"
+        variant="flat"
+        :loading="busy"
+        :disabled="editingDisabled || !valid || (!!sensor.rule && !dirty)"
+        :aria-label="`Save ${sensor.name} condition`"
+      >
+        {{ busy ? "Saving" : sensor.rule ? "Save" : "Add monitor" }}
+      </v-btn>
+      <v-btn
+        v-if="dirty"
+        size="small"
+        variant="outlined"
+        :disabled="editingDisabled"
+        :aria-label="`Reset ${sensor.name} condition`"
+        @click="reset"
+      >
+        Reset
+      </v-btn>
+      <v-btn
+        v-if="sensor.rule"
+        :id="`remove-${sensor.entity_id}`"
+        icon="mdi-delete-outline"
+        size="x-small"
+        color="error"
+        variant="text"
+        :disabled="busy || !!sensor.rule?.deleting"
+        :aria-label="`Remove ${sensor.name} condition`"
+      />
+    </div>
     <span
       v-if="dirty && !valid"
       class="text-caption text-error"

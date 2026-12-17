@@ -143,6 +143,9 @@ See [Container operation and backups](#container-operation-and-backups).
   Outlined, filled fields with dropdown arrows and visible focus rings distinguish
   editable values in both light and dark themes.
   These create Kuma monitors, not new HA entities.
+  Missing sensors with saved rules can still open the editor to remove only
+  their Kuma monitor. Condition fields and saving stay disabled until the sensor
+  returns; permanent HA entity deletion remains a separate confirmation.
   Unsaved drafts survive grouping, filtering, paging, and inventory refresh within
   the current visit; save to persist them to SQLite (reload discards unsaved drafts).
 - A searchable left navigator for devices, integrations, and domains, with one

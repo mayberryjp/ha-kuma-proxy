@@ -685,6 +685,83 @@ test("group routes restore selection on refresh and browser back/forward", async
   }
 });
 
+for (const width of [1280, 390]) {
+  test(`missing sensors allow monitor-only removal without enabling edits at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    const data: Inventory = {
+      status: "ok", total: 3,
+      sync: { last_success: null, error: null, grouping_warning: null, interval_seconds: 300 },
+      items: ["Battery", "Temperature", "Humidity"].map((name, index) => ({
+        entity_id: `sensor.${name.toLowerCase()}`, name, state: "20", unit: "%",
+        kind: "numeric", options: [], device: "Hallway", integration: "mqtt",
+        present: false, last_seen: "",
+        rule: index === 1 ? null : {
+          kind: "numeric", operator: ">=", value: "20", interval: 60, monitor_id: index + 1,
+          status: index === 2 ? "pending" : "synced", error: null, deleting: index === 2,
+          uncertain_create: false, query: "state", url: `http://ha/api/states/sensor.${name.toLowerCase()}`,
+        },
+      })),
+    };
+    const mutations: string[] = [];
+    let releaseRemoval!: () => void;
+    const pendingRemoval = new Promise<void>(resolve => { releaseRemoval = resolve; });
+    await page.route("**/api/**", async route => {
+      const request = route.request();
+      if (request.method() !== "GET") {
+        mutations.push(`${request.method()} ${new URL(request.url()).pathname}`);
+        if (mutations.length === 1) {
+          await pendingRemoval;
+          await route.fulfill({ status: 503, json: {
+            status: "error", code: "dependency_not_ready", error: "Database unavailable",
+          } });
+          return;
+        }
+        data.items[0]!.rule = { ...data.items[0]!.rule!, deleting: true, status: "pending" };
+      }
+      await route.fulfill({ json: dashboardResponse(data, request) });
+    });
+    await page.goto("/groups/device/Hallway");
+    const edit = page.getByRole("button", { name: "Edit Battery condition", exact: true });
+    await expect(edit).toBeEnabled();
+    await expect(page.getByRole("button", { name: "Configure Temperature condition", exact: true })).toBeDisabled();
+    await expect(page.getByRole("button", { name: "Edit Humidity condition", exact: true })).toBeDisabled();
+    await edit.click();
+    await expect(page.getByLabel("Threshold for Battery", { exact: true })).toBeDisabled();
+    await expect(page.getByLabel("Value type for Battery", { exact: true })).toBeDisabled();
+    const save = page.getByRole("button", { name: "Save Battery condition", exact: true });
+    await expect(save).toBeDisabled();
+    await page.getByRole("form", { name: "Condition for Battery", exact: true }).evaluate(element => {
+      (element as HTMLFormElement).requestSubmit();
+    });
+    expect(mutations).toEqual([]);
+    const remove = page.getByRole("button", { name: "Remove Battery condition", exact: true });
+    await expect(remove).toBeEnabled();
+    await remove.click();
+    const confirmation = page.getByRole("dialog", { name: "Remove Battery monitor?", exact: true });
+    await expect(confirmation).toContainText("The HA entity stays in Home Assistant");
+    await confirmation.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(confirmation).toBeHidden();
+    expect(mutations).toEqual([]);
+    await remove.click();
+    const confirm = page.getByRole("button", { name: "Confirm remove Battery", exact: true });
+    await confirm.click();
+    await expect.poll(() => mutations.length).toBe(1);
+    await expect(confirm).toBeDisabled();
+    await expect(remove).toBeDisabled();
+    releaseRemoval();
+    await expect(confirmation).toContainText("Database unavailable");
+    await expect(confirm).toBeEnabled();
+    await expect(save).toBeDisabled();
+    await confirm.click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(page.locator('[data-entity="sensor.battery"] .monitor-status')).toHaveText("Removing");
+    await expect(edit).toBeDisabled();
+    expect(mutations).toEqual([
+      "DELETE /api/sensors/sensor.battery/rule", "DELETE /api/sensors/sensor.battery/rule",
+    ]);
+  });
+}
+
 test("discover, configure numeric and enum conditions, edit and remove", async ({ page }) => {
   const data: Inventory = {
     status: "ok", total: 4,
