@@ -11,7 +11,7 @@ const store = useSensorsStore();
 const route = useRoute();
 const router = useRouter();
 const { smAndDown } = useDisplay();
-const groupsExpanded = ref(false);
+const groupsExpanded = ref(true);
 const configuredExpanded = ref(false);
 const { inventory, loadedQuery, loading, busy, error } = storeToRefs(store);
 const groupSearch = ref<string | null>("");
@@ -277,9 +277,6 @@ onUnmounted(() => {
             v-if="!selectedGroup"
             class="inventory-overview"
           >
-            <h1 class="page-title">
-              Sensor monitors
-            </h1>
             <v-row class="quickstats-background d-none d-md-flex ma-0 rounded-lg mb-4">
               <v-col
                 v-for="stat in overviewStats"
@@ -310,6 +307,9 @@ onUnmounted(() => {
               v-if="!showEntityList"
               class="group-selection-empty"
             >
+              <p class="muted mb-2">
+                No configured sensors
+              </p>
               <h2>Select {{ groupBy === "integration" ? "an integration" : groupBy === "domain" ? "a domain" : "a device" }}</h2>
               <p class="muted mt-2">
                 {{ smAndDown ? `Expand ${groupLabel.toLowerCase()} and choose a group to view its entities.` : "Choose a group on the left to view its entities." }}

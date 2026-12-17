@@ -47,6 +47,8 @@ test.describe("dashboard header and action styling", () => {
     for (const width of [1920, 1440, 1280, 1024, 960, 959, 768, 600, 390, 320]) {
       await page.setViewportSize({ width, height: 900 });
       await expect(brand).toBeVisible();
+      await expect(page.getByText("No configured sensors", { exact: true })).toBeVisible();
+      await expect(page.getByRole("heading", { name: "Select a device", exact: true })).toBeVisible();
       if (width < 960) {
         await expect(page.locator(".quickstats-background")).toBeHidden();
         await expect(roadmap).toBeHidden();
@@ -102,8 +104,8 @@ test.describe("dashboard header and action styling", () => {
     await expect(page.locator(".v-toolbar__content")).toHaveCSS("height", "64px");
     expect(syncs).toBe(1);
     await page.keyboard.press("Escape");
-    await page.getByRole("button", { name: "Devices: (1)", exact: true }).click();
     await page.getByRole("button", { name: "Select Hallway", exact: true }).click();
+    await expect(page.getByText("No configured sensors", { exact: true })).toHaveCount(0);
     const configure = page.getByRole("button", { name: "Configure Battery condition", exact: true });
     await expect(configure).toHaveCSS("background-color", "rgb(75, 145, 216)");
     await configure.click();
@@ -115,7 +117,7 @@ test.describe("dashboard header and action styling", () => {
   });
 });
 
-test("mobile inventory sections start collapsed and expand independently without losing filters", async ({ page }) => {
+test("mobile devices start expanded and configured sensors collapsed with independent toggles", async ({ page }) => {
   const data: Inventory = {
     status: "ok", total: 1,
     sync: { last_success: null, error: null, grouping_warning: null, interval_seconds: 300 },
@@ -135,11 +137,14 @@ test("mobile inventory sections start collapsed and expand independently without
   const groupSearch = page.getByLabel("Search groups", { exact: true });
   const entitySearch = page.getByLabel("Search entities", { exact: true });
   const table = page.getByRole("table", { name: "Configured sensors", exact: true });
-  await expect(devices).toHaveAttribute("aria-expanded", "false");
+  await expect(devices).toHaveAttribute("aria-expanded", "true");
   await expect(configured).toHaveAttribute("aria-expanded", "false");
-  await expect(groupSearch).toBeHidden();
+  await expect(page.getByRole("heading", { name: "Sensor monitors", exact: true })).toHaveCount(0);
+  await expect(groupSearch).toBeVisible();
   await expect(table).toBeHidden();
   await devices.focus();
+  await page.keyboard.press("Enter");
+  await expect(groupSearch).toBeHidden();
   await page.keyboard.press("Enter");
   await expect(groupSearch).toBeVisible();
   await expect(table).toBeHidden();
@@ -163,8 +168,113 @@ test("mobile inventory sections start collapsed and expand independently without
   await page.getByRole("button", { name: "Select Hallway", exact: true }).click();
   await expect(page.getByRole("table", { name: "Entities for Hallway", exact: true })).toBeVisible();
   await page.reload();
-  await expect(devices).toHaveAttribute("aria-expanded", "false");
+  await expect(devices).toHaveAttribute("aria-expanded", "true");
   await expect(page.getByRole("table", { name: "Entities for Hallway", exact: true })).toBeVisible();
+});
+
+test("expanded mobile device navigation uses sixty percent of the available screen", async ({ page }) => {
+  const data: Inventory = {
+    status: "ok", total: 40,
+    sync: { last_success: null, error: null, grouping_warning: null, interval_seconds: 300 },
+    items: Array.from({ length: 40 }, (_, index) => ({
+      entity_id: `sensor.device_${index}`, name: `Sensor ${index}`, state: "85", unit: "%",
+      kind: "numeric", options: [], device: `Device ${index}`, integration: "mqtt",
+      present: true, last_seen: "",
+      rule: { kind: "numeric", operator: ">=", value: "20", interval: 60, monitor_id: index + 1,
+        status: "synced", error: null, deleting: false, uncertain_create: false, query: "state",
+        url: `http://ha/api/states/sensor.device_${index}` },
+    })),
+  };
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.route("**/api/**", route => route.fulfill({ json: dashboardResponse(data, route.request()) }));
+  await page.goto("/");
+  await expect(page.getByRole("button", { name: "Devices: (40)", exact: true })).toHaveAttribute("aria-expanded", "true");
+  await page.getByRole("button", { name: "Configured sensors", exact: true }).click();
+  for (const height of [844, 667]) {
+    await page.setViewportSize({ width: 390, height });
+    await expect.poll(async () => page.locator(".group-navigation").evaluate(element =>
+      element.getBoundingClientRect().height / (window.innerHeight - 88),
+    )).toBeCloseTo(0.6, 2);
+    await expect(page.getByRole("heading", { name: "Configured sensors", exact: true })).toBeInViewport();
+    const groups = page.getByRole("navigation", { name: "Sensor groups", exact: true });
+    expect(await groups.evaluate(element => element.scrollHeight)).toBeGreaterThan(
+      await groups.evaluate(element => element.clientHeight),
+    );
+    await groups.getByRole("button").last().scrollIntoViewIfNeeded();
+    await expect(groups.getByRole("button").last()).toBeInViewport();
+  }
+});
+
+test("mobile sensor cards show long values and actions without horizontal scrolling", async ({ page }) => {
+  const data: Inventory = {
+    status: "ok", total: 1,
+    sync: { last_success: null, error: null, grouping_warning: null, interval_seconds: 300 },
+    items: [{
+      entity_id: `sensor.${"long_entity_id_".repeat(8)}`,
+      name: "Battery with a long descriptive name for the upstairs hallway",
+      state: "A lengthy state value that should wrap inside the card instead of scrolling sideways",
+      unit: null, kind: "enum", options: [], device: "Hallway", integration: "mqtt",
+      present: true, last_seen: "2026-01-02T18:06:07Z",
+      rule: { kind: "enum", operator: "==", value: "A long healthy condition that must remain readable",
+        interval: 60, monitor_id: 1, status: "error", error: "Sync failed: ".repeat(12),
+        deleting: false, uncertain_create: false, query: "state",
+        url: "http://ha/api/states/sensor.battery" },
+    }],
+  };
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.route("**/api/**", route => route.fulfill({ json: dashboardResponse(data, route.request()) }));
+  await page.goto("/");
+  await page.getByRole("button", { name: "Configured sensors", exact: true }).click();
+  const row = page.locator(".sensor-row");
+  const table = page.locator(".entity-table-scroll");
+  for (const width of [320, 390, 768]) {
+    await page.setViewportSize({ width, height: 844 });
+    await expect(row).toHaveCSS("display", "grid");
+    const sizes = await row.evaluate(element => ({
+      width: element.clientWidth, contentWidth: element.scrollWidth,
+      fields: [...element.querySelectorAll(".sensor-identity, .sensor-id, .state-reading, .condition-link, .rule-error")]
+        .map(field => ({ width: field.clientWidth, contentWidth: field.scrollWidth })),
+    }));
+    expect(sizes.contentWidth).toBeLessThanOrEqual(sizes.width + 1);
+    for (const field of sizes.fields) expect(field.contentWidth).toBeLessThanOrEqual(field.width + 1);
+    expect(await table.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
+    expect(await page.locator("body").evaluate(element => element.scrollWidth)).toBeLessThanOrEqual(width);
+    await expect(row.locator(".state-value")).toHaveText(data.items[0]!.state);
+    await expect(row.locator(".rule-error")).toHaveText(data.items[0]!.rule!.error!);
+  }
+  await page.setViewportSize({ width: 320, height: 844 });
+  const name = data.items[0]!.name;
+  await page.getByRole("button", { name: `Edit ${name} condition`, exact: true }).click();
+  await expect(page.getByRole("dialog", { name: `Edit ${name}`, exact: true })).toBeVisible();
+  await page.getByRole("button", { name: `Close ${name} editor`, exact: true }).click();
+  await page.getByRole("button", { name: `Details for ${name}`, exact: true }).click();
+  await expect(page.locator(".sensor-details")).toBeVisible();
+  expect(await table.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
+  await page.getByRole("button", { name: `Delete ${name} from HA`, exact: true }).click();
+  await expect(page.getByRole("dialog", { name: `Delete ${name}?`, exact: true })).toBeVisible();
+  await page.getByRole("button", { name: `Cancel deleting ${name}`, exact: true }).click();
+  await expect(row).toBeVisible();
+});
+
+test("state values use an accent on both layouts while exceptional states keep their warning color", async ({ page }) => {
+  const data: Inventory = {
+    status: "ok", total: 4,
+    sync: { last_success: null, error: null, grouping_warning: null, interval_seconds: 300 },
+    items: ["85", "unknown", "unavailable", "20"].map((state, index) => ({
+      entity_id: `sensor.state_${index}`, name: `State ${index}`, state, unit: "%",
+      kind: "numeric", options: [], device: "Hallway", integration: "mqtt",
+      present: index !== 3, last_seen: "", rule: null,
+    })),
+  };
+  await page.route("**/api/**", route => route.fulfill({ json: dashboardResponse(data, route.request()) }));
+  await page.goto("/groups/device/Hallway");
+  for (const width of [390, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    await expect(page.locator('[data-entity="sensor.state_0"] .state-value')).toHaveCSS("color", "rgb(75, 145, 216)");
+    for (const index of [1, 2, 3]) {
+      await expect(page.locator(`[data-entity="sensor.state_${index}"] .state-value`)).toHaveCSS("color", "rgb(234, 179, 8)");
+    }
+  }
 });
 
 test("landing page lists configured, pending and removing sensors across groups with search and pagination", async ({ page }) => {
@@ -260,7 +370,7 @@ test.describe("timestamp and state rendering", () => {
     await expect(timestampRow.locator("td").nth(1)).toHaveText("2026-01-03 03:06:07");
     await expect(timestampRow.locator(".last-seen-column time")).toHaveAttribute("datetime", "2026-01-02T18:06:07Z");
     await expect(page.locator(".sync-time")).toHaveText("Synced 2026-01-03 03:06:07");
-    for (const width of [1440, 1024, 390]) {
+    for (const width of [1440, 1024]) {
       await page.setViewportSize({ width, height: 900 });
       await expect(page.locator(".state-reading")).toHaveCount(3);
       const stateLines = await page.locator(".state-reading").evaluateAll(elements => elements.map(element => {
@@ -994,7 +1104,6 @@ for (const fromHome of [false, true]) {
     expect(clears).toBe(2);
     if (fromHome) {
       await expect(page.getByRole("heading", { name: "Select a device", exact: true })).toBeVisible();
-      await page.getByRole("button", { name: "Devices: (1)", exact: true }).click();
       await page.getByRole("button", { name: "Select Hallway", exact: true }).click();
     }
     await expect(page.locator(".sensor-row")).toHaveCount(2);

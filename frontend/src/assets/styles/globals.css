@@ -141,12 +141,26 @@ body { margin: 0; }
   .app-navigation { gap: 8px; }
   .app-brand { font-size: clamp(18px, 5vw, 26px); letter-spacing: normal; gap: 8px; }
   .group-navigation-column { position: static; height: auto; max-height: none; }
-  .group-navigation { max-height: 300px; }
+  .group-navigation { max-height: calc((100dvh - 88px) * 0.6); }
   .group-navigation-heading { min-height: 56px; padding: 4px 16px; }
   .group-navigation-heading h2 { width: 100%; font-size: 16px; text-transform: none; letter-spacing: normal; }
   .group-navigation-heading h2 span { margin-left: 0; }
   .group-navigation-controls { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); padding: 12px; gap: 10px; }
   .details-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .inventory-sensors { display: block; min-width: 0; background: transparent; }
+  .inventory-sensors > thead { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
+  .inventory-sensors > tbody { display: grid; gap: 12px; }
+  .inventory-sensors .sensor-row { display: grid; min-width: 0; padding: 16px; gap: 12px; border-radius: 8px; background: rgb(var(--v-theme-surface-card)); }
+  .inventory-sensors .sensor-row > td { display: block; min-width: 0; padding: 0; border: 0; white-space: normal; overflow-wrap: anywhere; }
+  .inventory-sensors .sensor-row > td[data-label]::before { content: attr(data-label); display: block; margin-bottom: 4px; font-size: 12px; color: rgb(var(--v-theme-muted)); }
+  .inventory-sensors .sensor-identity, .inventory-sensors .sensor-id, .inventory-sensors .state-reading, .inventory-sensors .state-value, .inventory-sensors .rule-error, .inventory-sensors .condition-link, .inventory-sensors .condition-link .v-btn__content { white-space: normal; overflow-wrap: anywhere; }
+  .inventory-sensors .row-action-buttons .v-btn { width: 44px; height: 44px; }
+  .inventory-sensors .sensor-details, .inventory-sensors .sensor-details > td { display: block; min-width: 0; }
+  .inventory-sensors .sensor-details > td { padding: 16px; border: 0; border-radius: 8px; }
+  .inventory-sensors .details-heading { gap: 12px; overflow-wrap: anywhere; }
+  .inventory-sensors .details-heading strong { min-width: 0; }
+  .inventory-sensors .sensor-details .v-btn { max-width: 100%; height: auto; min-height: 36px; }
+  .inventory-sensors .sensor-details .v-btn__content { white-space: normal; }
 }
 @media (max-width: 600px) {
   .page { padding: 20px 12px; }

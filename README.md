@@ -127,8 +127,15 @@ See [Container operation and backups](#container-operation-and-backups).
   wide screens. On mobile, a hamburger setup menu contains Requests & Roadmap
   and Sync sensors as plain menu items, plus the last sync time; the overview KPI row is hidden to leave
   more room for the inventory.
-  Devices (or integrations/domains) and Configured sensors start collapsed on mobile;
-  tap their headings to expand them. A selected group's entities remain visible.
+  Devices (or integrations/domains) start expanded on mobile; Configured sensors
+  starts collapsed. Tap their headings to expand or collapse them.
+  A selected group's entities remain visible.
+  Expanded mobile group navigation can use up to 60% of the available screen height,
+  leaving roughly 40% for the lower sensor section.
+  Sensor rows become labeled cards on mobile, with wrapping values and accessible
+  condition, details, and delete actions instead of horizontal table scrolling.
+  State values use a blue accent on both layouts; unknown, unavailable, and missing
+  states retain their warning color.
   The theme toggle is hidden;
   previously saved theme preferences are still honored.
 - Discover all currently exposed `sensor` and `binary_sensor` entities.

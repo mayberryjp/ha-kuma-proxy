@@ -90,6 +90,7 @@ async function clearLocalRule(): Promise<void> {
     </td>
     <td
       class="last-seen-column"
+      data-label="Last seen"
       :title="sensor.last_seen ? `Last successful discovery: ${date(sensor.last_seen)}; not the last value change` : 'Never observed in HA states'"
     >
       <time
@@ -101,14 +102,14 @@ async function clearLocalRule(): Promise<void> {
         class="muted"
       >Never observed</span>
     </td>
-    <td>
+    <td data-label="State">
       <div
         class="state-reading"
         :title="[stateLabel(sensor, sensor.state), sensor.unit].filter(Boolean).join(' ')"
       >
         <span
           class="state-value"
-          :class="!sensor.present || ['unknown', 'unavailable'].includes(sensor.state) ? 'text-warning' : ''"
+          :class="!sensor.present || ['unknown', 'unavailable'].includes(sensor.state) ? 'text-warning' : 'text-primary'"
         >{{ stateLabel(sensor, sensor.state) }}</span>
         <span
           v-if="sensor.unit"
@@ -122,7 +123,7 @@ async function clearLocalRule(): Promise<void> {
         Missing in HA
       </div>
     </td>
-    <td>
+    <td data-label="Healthy condition">
       <v-btn
         :id="`condition-${sensor.entity_id}`"
         :class="sensor.rule ? 'condition-link' : ''"
@@ -144,7 +145,7 @@ async function clearLocalRule(): Promise<void> {
         </template>
       </v-btn>
     </td>
-    <td>
+    <td data-label="Kuma">
       <span
         v-if="sensor.rule"
         class="monitor-status"
